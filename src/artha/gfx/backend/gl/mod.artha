@@ -313,7 +313,11 @@ pub struct GlDevice:
     pub GlPools pools
     pub FrameStats stats
     pub PipelineHandle active_pipeline
+    pub ShaderHandle active_shader
+    pub u32 active_program_gl
+    pub u32 active_topology_gl
     pub IndexType active_index_type
+    pub u32 active_index_type_gl
     pub usize active_index_offset
     pub u32 bound_vbo_slot0
     pub usize bound_vbo_offset0
@@ -396,7 +400,11 @@ impl GlDevice:
             pools: GlPools.new(m.device_id),
             stats: FrameStats.zero(),
             active_pipeline: PipelineHandle.invalid(),
+            active_shader: ShaderHandle.invalid(),
+            active_program_gl: 0u32,
+            active_topology_gl: GL_TRIANGLES,
             active_index_type: IndexType.U32,
+            active_index_type_gl: GL_UNSIGNED_INT,
             active_index_offset: 0usize,
             bound_vbo_slot0: 0u32,
             bound_vbo_offset0: 0usize,

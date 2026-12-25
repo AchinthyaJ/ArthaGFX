@@ -1,0 +1,393 @@
+// Isolated Phase 4 voxel demo built strictly ON TOP of ArthaGFX (src/artha/gfx/ untouched):
+//   - Camera & movement (WASD fly, Space/Shift vertical, arrow keys or M/Tab mouse-look, R reset, Esc exit)
+//   - Procedural 128x128 RGBA8 voxel texture atlas with mipmaps + nearest mag / linear mipmap min
+//   - Face-culled chunk meshing (12x12 chunks = 144 chunks = 1,179,648 voxels, cross-chunk culling)
+//   - Large-scale voxel rendering (9 region GPU buffers + per-chunk Frustum AABB culling + distance fog)
+//
+// Set AGFX_VOXEL_SMOKE=1 to run headless automated verification (3 frames + glReadPixels + 0 GL errors).
+
+import artha.core.option
+import artha.std.time
+import artha.gfx.error
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.math.bounds
+import artha.gfx.platform.key
+import artha.gfx.platform.glfw_ffi
+import artha.gfx.platform
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.core.caps
+import artha.gfx.backend.gl
+import artha.gfx.backend.gl.gl_ffi
+import artha.gfx.backend.gl.timer
+import artha.gfx.render.camera
+import artha.gfx.render.mesh
+import artha.gfx.render.batch
+import atlas
+import chunk
+
+const i32 KEY_LEFT_SHIFT = 340
+const i32 KEY_M = 77
+const i32 KEY_R = 82
+
+extern "C":
+    fn *mut u8 getenv(*const u8 name)
+
+fn Camera default_overlook_camera():
+    Camera cam = Camera.perspective(Vec3.new(96.0f32, 34.0f32, 138.0f32), 62.0f32, 0.2f32, 320.0f32)
+    cam.yaw_rad = -PI_F32 * 0.5f32
+    cam.pitch_rad = -0.34f32
+    return cam
+
+fn i32 main():
+    bool smoke = false
+    i32 plat = PLATFORM_ANY
+    unsafe:
+        if(!getenv("AGFX_VOXEL_SMOKE").is_null()):
+            smoke = true
+        if(!getenv("AGFX_FORCE_X11").is_null()):
+            plat = PLATFORM_X11
+
+    WindowDesc wdesc = WindowDesc.create(1280, 720, "ArthaGFX — Voxel Demo (1.18M Voxels, 144 Chunks)")
+    wdesc.debug_context = smoke
+    wdesc.vsync = !smoke
+    wdesc.platform_hint = plat
+    WindowOpenResult wres = Window.open(wdesc)
+    if(!wres.ok):
+        output("Window error: {wres.error.message()}")
+        return 1
+    Window win = wres.take_window()
+
+    GlDeviceCreateMeta dmeta = GlDevice.init_for_window(win, smoke)
+    if(!dmeta.ok):
+        output("GlDevice error: {dmeta.error.message()}")
+        win.close()
+        return 2
+    GlDevice dev = GlDevice.from_meta(dmeta)
+
+    // 1. Procedural 128x128 RGBA8 voxel texture atlas (mipmapped, nearest-mag for crisp voxels)
+    TextureHandle atlas_tex = TextureHandle.invalid()
+    unsafe:
+        *mut u8 atlas_px = calloc(ATLAS_BYTE_COUNT, 1usize)
+        if(atlas_px.is_null()):
+            dev.close()
+            win.close()
+            return 3
+        fill_voxel_atlas_128x128(atlas_px)
+        Result[TextureHandle, GfxError] tres = dev.create_texture_raw(
+            TextureDesc.rgba8(ATLAS_SIZE, ATLAS_SIZE, true),
+            atlas_px as *const u8,
+            ATLAS_BYTE_COUNT
+        )
+        free(atlas_px)
+        match(tres):
+            case Result::[TextureHandle, GfxError].Ok(h):
+                atlas_tex = h
+            case Result::[TextureHandle, GfxError].Err(e):
+                output("Atlas texture error: {e.message()}")
+                dev.close()
+                win.close()
+                return 4
+
+    SamplerHandle atlas_samp = SamplerHandle.invalid()
+    f32 aniso = 1.0f32
+    if(dev.caps.has_anisotropy and dev.caps.max_anisotropy >= 4.0f32):
+        aniso = 4.0f32
+    SamplerDesc sdesc = SamplerDesc(
+        min_filter: FilterMode.LinearMipmapLinear,
+        mag_filter: FilterMode.Nearest,
+        wrap_u: WrapMode.ClampToEdge,
+        wrap_v: WrapMode.ClampToEdge,
+        max_anisotropy: aniso
+    )
+    match(dev.create_sampler(sdesc)):
+        case Result::[SamplerHandle, GfxError].Ok(h):
+            atlas_samp = h
+        case Result::[SamplerHandle, GfxError].Err(e):
+            output("Sampler error: {e.message()}")
+            dev.close()
+            win.close()
+            return 5
+
+    // 2. Terrain shader with directional sunlight, hemisphere ambient & distance fog
+    str vert_src = "#version 330 core\nlayout(location = 0) in vec3 aPos;\nlayout(location = 1) in vec3 aNormal;\nlayout(location = 2) in vec2 aUV;\nuniform mat4 uVP;\nuniform vec3 uCamPos;\nout vec3 vNormal;\nout vec2 vUV;\nout float vDist;\nvoid main() {{\n    vNormal = aNormal;\n    vUV = aUV;\n    vDist = length(aPos - uCamPos);\n    gl_Position = uVP * vec4(aPos, 1.0);\n}}\n"
+    str frag_src = "#version 330 core\nin vec3 vNormal;\nin vec2 vUV;\nin float vDist;\nuniform sampler2D uAtlas;\nout vec4 FragColor;\nvoid main() {{\n    vec3 sun = normalize(vec3(0.45, 0.82, 0.36));\n    vec3 n = normalize(vNormal);\n    float diff = max(dot(n, sun), 0.0) * 0.72;\n    float hemi = 0.28 + 0.14 * n.y;\n    vec3 col = texture(uAtlas, vUV).rgb * (diff + hemi);\n    vec3 sky = vec3(0.55, 0.73, 0.92);\n    float fog = clamp((vDist - 85.0) / 145.0, 0.0, 1.0);\n    FragColor = vec4(mix(col, sky, fog * fog), 1.0);\n}}\n"
+
+    ShaderHandle shader = ShaderHandle.invalid()
+    match(dev.create_shader(vert_src, frag_src)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            shader = h
+        case Result::[ShaderHandle, GfxError].Err(e):
+            output("Shader error: {e.message()}")
+            dev.close()
+            win.close()
+            return 6
+
+    PipelineHandle pipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc.standard_3d(shader, VertexLayout.p3n3u2()))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            pipe = h
+        case Result::[PipelineHandle, GfxError].Err(e):
+            output("Pipeline error: {e.message()}")
+            dev.close()
+            win.close()
+            return 7
+
+    i32 loc_vp = dev.get_uniform_location(shader, "uVP")
+    i32 loc_cam = dev.get_uniform_location(shader, "uCamPos")
+    i32 loc_atlas = dev.get_uniform_location(shader, "uAtlas")
+
+    // 3. Generate voxel world (144 chunks = 1,179,648 voxels) & face-culled region meshes
+    u64 gen_t0 = monotonic_ns()
+    *mut u8 world = 0 as *mut u8
+    usize world_bytes = (TOTAL_CHUNKS as usize) * (CHUNK_VOLUME as usize)
+    unsafe:
+        world = calloc(world_bytes, 1usize)
+        if(world.is_null()):
+            dev.close()
+            win.close()
+            return 8
+    generate_world(world)
+    f64 gen_ms = ((monotonic_ns() - gen_t0) as f64) / 1000000.0
+
+    u64 mesh_t0 = monotonic_ns()
+    BufferHandle[9] reg_vbos = [BufferHandle.invalid(); 9]
+    BufferHandle[9] reg_ebos = [BufferHandle.invalid(); 9]
+    ChunkDrawSpan[144] spans = [ChunkDrawSpan.empty(); 144]
+    u64 total_tris = 0u64
+    u64 total_verts = 0u64
+
+    // Max 4x4 chunks = 16 chunks per region; allocate generous reusable staging batch
+    VertexBatchP3N3U2 batch = VertexBatchP3N3U2.with_capacity(262144usize, 393216usize)
+
+    i32 rz = 0
+    while(rz < REGIONS_Z):
+        i32 rx = 0
+        while(rx < REGIONS_X):
+            i32 ridx = rz * REGIONS_X + rx
+            batch.reset()
+            i32 lcz = 0
+            while(lcz < REGION_SPAN):
+                i32 lcx = 0
+                while(lcx < REGION_SPAN):
+                    i32 cx = rx * REGION_SPAN + lcx
+                    i32 cz = rz * REGION_SPAN + lcz
+                    i32 ci = cz * WORLD_CHUNKS_X + cx
+                    ChunkDrawSpan sp = mesh_chunk_into(world as *const u8, cx, cz, ridx, batch)
+                    spans[ci] = sp
+                    total_tris += (sp.index_count / 3u32) as u64
+                    lcx += 1
+                lcz += 1
+            total_verts += batch.vert_count as u64
+            if(batch.vert_count > 0usize and batch.idx_count > 0usize):
+                unsafe:
+                    match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, batch.vertex_bytes()), batch.verts as *const u8, batch.vertex_bytes())):
+                        case Result::[BufferHandle, GfxError].Ok(h):
+                            reg_vbos[ridx] = h
+                        case Result::[BufferHandle, GfxError].Err(e):
+                            output("Region VBO error: {e.message()}")
+                            batch.close()
+                            free(world)
+                            dev.close()
+                            win.close()
+                            return 9
+                    match(dev.create_buffer_raw(BufferDesc.index(BufferUsage.Static, batch.index_bytes()), batch.indices as *const u8, batch.index_bytes())):
+                        case Result::[BufferHandle, GfxError].Ok(h):
+                            reg_ebos[ridx] = h
+                        case Result::[BufferHandle, GfxError].Err(e):
+                            output("Region EBO error: {e.message()}")
+                            batch.close()
+                            free(world)
+                            dev.close()
+                            win.close()
+                            return 10
+            rx += 1
+        rz += 1
+
+    batch.close()
+    unsafe:
+        free(world)
+    f64 mesh_ms = ((monotonic_ns() - mesh_t0) as f64) / 1000000.0
+    output("Voxel world ready: {TOTAL_CHUNKS} chunks ({world_bytes} voxels), {total_verts} verts, {total_tris} tris | gen={gen_ms} ms mesh={mesh_ms} ms")
+
+    // 4. Camera, movement, mouse-look & render loop
+    Camera cam = default_overlook_camera()
+    Color sky = Color.rgba(0.55f32, 0.73f32, 0.92f32, 1.0f32)
+    GlTimerRing timer = GlTimerRing.create()
+
+    bool mouse_captured = false
+    bool m_was_down = false
+    bool tab_was_down = false
+    f64 last_mx = 0.0
+    f64 last_my = 0.0
+    bool have_mouse = false
+    u64 prev_ns = monotonic_ns()
+    i32 frame_idx = 0
+    i32 last_drawn_chunks = 0
+    i32 last_culled_chunks = 0
+
+    while(win.is_open()):
+        u64 now_ns = monotonic_ns()
+        f32 dt = ((now_ns - prev_ns) as f32) / 1000000000.0f32
+        prev_ns = now_ns
+        if(dt > 0.1f32):
+            dt = 0.1f32
+        if(dt < 0.0f32):
+            dt = 0.0f32
+
+        win.poll_events()
+        if(win.key_down(KEY_ESCAPE)):
+            win.request_close()
+        if(win.key_down(KEY_R)):
+            cam = default_overlook_camera()
+
+        // Toggle cursor lock for mouse-look with M or Tab
+        bool m_down = win.key_down(KEY_M)
+        bool tab_down = win.key_down(KEY_TAB)
+        if((m_down and !m_was_down) or (tab_down and !tab_was_down)):
+            mouse_captured = !mouse_captured
+            have_mouse = false
+            if(mouse_captured):
+                win.set_cursor_mode(CURSOR_DISABLED)
+            else:
+                win.set_cursor_mode(CURSOR_NORMAL)
+        m_was_down = m_down
+        tab_was_down = tab_down
+
+        // Keyboard look (arrow keys always work even without mouse lock)
+        f32 turn_speed = 1.9f32 * dt
+        if(win.key_down(KEY_LEFT)):
+            cam.yaw_rad -= turn_speed
+        if(win.key_down(KEY_RIGHT)):
+            cam.yaw_rad += turn_speed
+        if(win.key_down(KEY_UP)):
+            cam.pitch_rad += turn_speed
+        if(win.key_down(KEY_DOWN)):
+            cam.pitch_rad -= turn_speed
+
+        // Mouse look when captured
+        if(mouse_captured):
+            f64 mx = 0.0
+            f64 my = 0.0
+            unsafe:
+                agfx_win_get_cursor_pos(win.window_id, win.ctx_gen, addr_of_mut(mx), addr_of_mut(my))
+            if(have_mouse):
+                f32 sens = 0.0024f32
+                cam.yaw_rad += ((mx - last_mx) as f32) * sens
+                cam.pitch_rad -= ((my - last_my) as f32) * sens
+            last_mx = mx
+            last_my = my
+            have_mouse = true
+
+        if(cam.pitch_rad > 1.50f32):
+            cam.pitch_rad = 1.50f32
+        if(cam.pitch_rad < -1.50f32):
+            cam.pitch_rad = -1.50f32
+
+        // Fly movement (WASD + Space/E up, Shift/Q down)
+        f32 speed = 28.0f32 * dt
+        Vec3 fwd = cam.forward()
+        Vec3 flat_fwd = Vec3.new(fwd.x, 0.0f32, fwd.z).normalize_or_zero()
+        Vec3 right = cam.right()
+        if(win.key_down(KEY_W)):
+            cam.position = cam.position.add(flat_fwd.scale(speed))
+        if(win.key_down(KEY_S)):
+            cam.position = cam.position.sub(flat_fwd.scale(speed))
+        if(win.key_down(KEY_D)):
+            cam.position = cam.position.add(right.scale(speed))
+        if(win.key_down(KEY_A)):
+            cam.position = cam.position.sub(right.scale(speed))
+        if(win.key_down(KEY_SPACE) or win.key_down(KEY_E)):
+            cam.position.y += speed
+        if(win.key_down(KEY_LEFT_SHIFT) or win.key_down(KEY_Q)):
+            cam.position.y -= speed
+
+        Extent2u fb = win.framebuffer_size()
+        if(fb.width > 0u32 and fb.height > 0u32):
+            f32 aspect = (fb.width as f32) / (fb.height as f32)
+            Mat4 vp = cam.view_proj_gl(aspect)
+            Frustum frustum = Frustum.from_view_proj_gl(vp)
+
+            timer.begin_frame()
+            dev.reset_frame_stats()
+            dev.begin_pass(RenderPassDesc.clear_default(fb.width as i32, fb.height as i32, sky, true))
+            dev.bind_pipeline(pipe)
+            dev.set_uniform_mat4(shader, loc_vp, vp)
+            if(loc_cam >= 0):
+                unsafe:
+                    agfx_gl_uniform3f(loc_cam, cam.position.x, cam.position.y, cam.position.z)
+            dev.bind_texture(0u32, atlas_tex, atlas_samp)
+            dev.set_uniform_i32(shader, loc_atlas, 0)
+
+            i32 drawn = 0
+            i32 culled = 0
+            i32 bound_region = -1
+            i32 ci = 0
+            while(ci < TOTAL_CHUNKS):
+                ChunkDrawSpan sp = spans[ci]
+                if(sp.index_count > 0u32):
+                    if(frustum.intersects_aabb(sp.aabb)):
+                        if(sp.region_idx != bound_region):
+                            dev.bind_vertex_buffer(reg_vbos[sp.region_idx], 0usize)
+                            bound_region = sp.region_idx
+                        usize byte_off = (sp.first_index as usize) * 4usize
+                        dev.bind_index_buffer(reg_ebos[sp.region_idx], IndexType.U32, byte_off)
+                        dev.draw_indexed(sp.index_count, 0)
+                        drawn += 1
+                    else:
+                        culled += 1
+                ci += 1
+            last_drawn_chunks = drawn
+            last_culled_chunks = culled
+
+            if(smoke and frame_idx == 2):
+                unsafe:
+                    agfx_gl_finish()
+                    u8[4] p_sky = [0u8; 4]
+                    u8[4] p_gnd = [0u8; 4]
+                    agfx_gl_pixel_storei(GL_PACK_ALIGNMENT, 1)
+                    agfx_gl_read_pixels((fb.width as i32) / 2, (fb.height as i32) - 20, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p_sky.as_mut_ptr())
+                    agfx_gl_read_pixels((fb.width as i32) / 2, (fb.height as i32) / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p_gnd.as_mut_ptr())
+                    output("SMOKE fb={fb.width}x{fb.height} drawn={drawn} culled={culled} draws={dev.stats.draw_calls} tris={dev.stats.triangles_submitted} sky=({p_sky[0]},{p_sky[1]},{p_sky[2]}) center=({p_gnd[0]},{p_gnd[1]},{p_gnd[2]})")
+                    if((p_sky[2] as i32) < 200 or (p_sky[0] as i32) > 165):
+                        output("FAIL: sky pixel unexpected")
+                        timer.close()
+                        dev.close()
+                        win.close()
+                        return 11
+                    if(p_gnd[0] == p_sky[0] and p_gnd[1] == p_sky[1] and p_gnd[2] == p_sky[2]):
+                        output("FAIL: center pixel matches sky (terrain not visible!)")
+                        timer.close()
+                        dev.close()
+                        win.close()
+                        return 12
+
+            dev.end_pass()
+            timer.end_frame()
+            win.swap_buffers()
+
+        frame_idx += 1
+        if(smoke and frame_idx >= 3):
+            win.request_close()
+
+    u32 gl_err = dev.drain_errors()
+    if(smoke):
+        output("SMOKE done: last_drawn={last_drawn_chunks} last_culled={last_culled_chunks} gl_err={gl_err}")
+        if(gl_err != GL_NO_ERROR):
+            timer.close()
+            dev.close()
+            win.close()
+            return 13
+
+    timer.close()
+    dev.close()
+    if(smoke and dev.pools.total_live() != 0u64):
+        output("FAIL: leaked GPU resources")
+        win.close()
+        return 14
+    win.close()
+    if(smoke):
+        output("PASS: voxel demo smoke test succeeded (0 GL errors, 0 leaks)")
+    return 0

@@ -1,0 +1,259 @@
+// Chunk storage, procedural terrain + trees, and face-culled chunk meshing
+// using cross-chunk neighbor lookups. Packs chunks into 4x4 region GPU buffers
+// while keeping per-chunk index ranges + AABBs for frustum culling.
+//
+// Lives strictly inside examples/04_voxel_demo/ (ArthaGFX core stays voxel-free).
+
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.bounds
+import artha.gfx.render.mesh
+import artha.gfx.render.batch
+import atlas
+
+pub const i32 CHUNK_X = 16
+pub const i32 CHUNK_Y = 32
+pub const i32 CHUNK_Z = 16
+pub const i32 CHUNK_VOLUME = 8192 // 16 * 32 * 16
+
+pub const i32 WORLD_CHUNKS_X = 12
+pub const i32 WORLD_CHUNKS_Z = 12
+pub const i32 TOTAL_CHUNKS = 144 // 12 * 12 = 1,179,648 voxels
+
+pub const i32 REGION_SPAN = 4 // 4x4 chunks per region GPU buffer
+pub const i32 REGIONS_X = 3   // 12 / 4
+pub const i32 REGIONS_Z = 3   // 12 / 4
+pub const i32 TOTAL_REGIONS = 9
+
+pub const i32 WATER_LEVEL = 10
+
+extern "C":
+    pub fn *mut u8 calloc(usize nmemb, usize size)
+    pub fn free(*mut u8 ptr)
+
+pub struct ChunkDrawSpan:
+    pub i32 region_idx
+    pub u32 first_index
+    pub u32 index_count
+    pub Aabb aabb
+
+impl ChunkDrawSpan:
+    pub fn ChunkDrawSpan empty():
+        return ChunkDrawSpan(
+            region_idx: 0,
+            first_index: 0u32,
+            index_count: 0u32,
+            aabb: Aabb.new(Vec3.zero(), Vec3.zero())
+        )
+
+fn u32 hash2(i32 x, i32 z, i32 seed):
+    u32 h = ((x * 374761393) + (z * 668265263) + (seed * 2147483647)) as u32
+    h = (h ^ (h >> 13u32)) * 1274126177u32
+    return h ^ (h >> 16u32)
+
+fn i32 terrain_height(i32 wx, i32 wz):
+    f32 fx = wx as f32
+    f32 fz = wz as f32
+    f32 h1 = sin_f32(fx * 0.045f32) * cos_f32(fz * 0.045f32) * 7.0f32
+    f32 h2 = sin_f32(fx * 0.11f32 + 1.3f32) * 2.5f32 + cos_f32(fz * 0.095f32 - 0.7f32) * 2.5f32
+    f32 h3 = sin_f32((fx + fz) * 0.025f32) * 4.0f32
+    i32 h = 13 + ((h1 + h2 + h3) as i32)
+    if(h < 4):
+        h = 4
+    if(h > CHUNK_Y - 8):
+        h = CHUNK_Y - 8
+    return h
+
+fn usize world_idx(i32 wx, i32 wy, i32 wz):
+    i32 cx = wx / CHUNK_X
+    i32 cz = wz / CHUNK_Z
+    i32 lx = wx % CHUNK_X
+    i32 lz = wz % CHUNK_Z
+    i32 ci = cz * WORLD_CHUNKS_X + cx
+    return ((ci * CHUNK_VOLUME) + (wy * CHUNK_X * CHUNK_Z) + (lz * CHUNK_X) + lx) as usize
+
+pub fn u8 get_world_block(*const u8 world, i32 wx, i32 wy, i32 wz):
+    i32 max_x = WORLD_CHUNKS_X * CHUNK_X
+    i32 max_z = WORLD_CHUNKS_Z * CHUNK_Z
+    if(wy < 0 or wy >= CHUNK_Y or wx < 0 or wx >= max_x or wz < 0 or wz >= max_z):
+        return BLOCK_AIR
+    unsafe:
+        return *(world.add(world_idx(wx, wy, wz)))
+
+fn set_world_block(*mut u8 world, i32 wx, i32 wy, i32 wz, u8 block_id):
+    i32 max_x = WORLD_CHUNKS_X * CHUNK_X
+    i32 max_z = WORLD_CHUNKS_Z * CHUNK_Z
+    if(wy < 0 or wy >= CHUNK_Y or wx < 0 or wx >= max_x or wz < 0 or wz >= max_z):
+        return
+    unsafe:
+        *(world.add(world_idx(wx, wy, wz))) = block_id
+
+pub fn generate_world(*mut u8 world):
+    i32 max_x = WORLD_CHUNKS_X * CHUNK_X
+    i32 max_z = WORLD_CHUNKS_Z * CHUNK_Z
+    i32 wz = 0
+    while(wz < max_z):
+        i32 wx = 0
+        while(wx < max_x):
+            i32 h = terrain_height(wx, wz)
+            i32 wy = 0
+            while(wy <= h):
+                u8 b = BLOCK_STONE
+                if(wy == h):
+                    if(h <= WATER_LEVEL + 1):
+                        b = BLOCK_SAND
+                    else:
+                        b = BLOCK_GRASS
+                elif(wy >= h - 3):
+                    if(h <= WATER_LEVEL + 1):
+                        b = BLOCK_SAND
+                    else:
+                        b = BLOCK_DIRT
+                set_world_block(world, wx, wy, wz, b)
+                wy += 1
+            // Fill water basin up to WATER_LEVEL
+            if(h < WATER_LEVEL):
+                i32 yw = h + 1
+                while(yw <= WATER_LEVEL):
+                    set_world_block(world, wx, yw, wz, BLOCK_WATER)
+                    yw += 1
+            wx += 1
+        wz += 1
+
+    // Sparse deterministic voxel trees on grassy hills
+    wz = 3
+    while(wz < max_z - 3):
+        i32 wx = 3
+        while(wx < max_x - 3):
+            u32 rnd = hash2(wx, wz, 42)
+            if((rnd & 127u32) == 0u32):
+                i32 gh = terrain_height(wx, wz)
+                if(gh > WATER_LEVEL + 2 and gh < CHUNK_Y - 8):
+                    i32 th = 4 + ((rnd >> 8u32) & 1u32) as i32
+                    i32 ty = 1
+                    while(ty <= th):
+                        set_world_block(world, wx, gh + ty, wz, BLOCK_WOOD)
+                        ty += 1
+                    i32 ly = th - 1
+                    while(ly <= th + 2):
+                        i32 rad = 2
+                        if(ly >= th + 1):
+                            rad = 1
+                        i32 dz = -rad
+                        while(dz <= rad):
+                            i32 dx = -rad
+                            while(dx <= rad):
+                                if(dx != 0 or dz != 0 or ly > th):
+                                    if(get_world_block(world as *const u8, wx + dx, gh + ly, wz + dz) == BLOCK_AIR):
+                                        set_world_block(world, wx + dx, gh + ly, wz + dz, BLOCK_LEAVES)
+                                dx += 1
+                            dz += 1
+                        ly += 1
+            wx += 1
+        wz += 1
+
+fn emit_face(inout VertexBatchP3N3U2 batch, i32 wx, i32 wy, i32 wz, i32 face, u8 block_id):
+    TileUv uv = atlas_uv_for_tile(tile_for_block_face(block_id, face))
+    f32 x0 = wx as f32
+    f32 y0 = wy as f32
+    f32 z0 = wz as f32
+    f32 x1 = x0 + 1.0f32
+    f32 y1 = y0 + 1.0f32
+    f32 z1 = z0 + 1.0f32
+
+    if(face == 0):
+        // +Y top (CCW looking from above)
+        Vec3 n = Vec3.new(0.0f32, 1.0f32, 0.0f32)
+        batch.push_quad(
+            VertexP3N3U2(pos: Vec3.new(x0, y1, z1), normal: n, uv: Vec2.new(uv.u0, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y1, z1), normal: n, uv: Vec2.new(uv.u1, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y1, z0), normal: n, uv: Vec2.new(uv.u1, uv.v1)),
+            VertexP3N3U2(pos: Vec3.new(x0, y1, z0), normal: n, uv: Vec2.new(uv.u0, uv.v1))
+        )
+    elif(face == 1):
+        // -Y bottom (CCW looking from below)
+        Vec3 n = Vec3.new(0.0f32, -1.0f32, 0.0f32)
+        batch.push_quad(
+            VertexP3N3U2(pos: Vec3.new(x0, y0, z0), normal: n, uv: Vec2.new(uv.u0, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y0, z0), normal: n, uv: Vec2.new(uv.u1, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y0, z1), normal: n, uv: Vec2.new(uv.u1, uv.v1)),
+            VertexP3N3U2(pos: Vec3.new(x0, y0, z1), normal: n, uv: Vec2.new(uv.u0, uv.v1))
+        )
+    elif(face == 2):
+        // +Z front
+        Vec3 n = Vec3.new(0.0f32, 0.0f32, 1.0f32)
+        batch.push_quad(
+            VertexP3N3U2(pos: Vec3.new(x0, y0, z1), normal: n, uv: Vec2.new(uv.u0, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y0, z1), normal: n, uv: Vec2.new(uv.u1, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y1, z1), normal: n, uv: Vec2.new(uv.u1, uv.v1)),
+            VertexP3N3U2(pos: Vec3.new(x0, y1, z1), normal: n, uv: Vec2.new(uv.u0, uv.v1))
+        )
+    elif(face == 3):
+        // -Z back
+        Vec3 n = Vec3.new(0.0f32, 0.0f32, -1.0f32)
+        batch.push_quad(
+            VertexP3N3U2(pos: Vec3.new(x1, y0, z0), normal: n, uv: Vec2.new(uv.u0, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x0, y0, z0), normal: n, uv: Vec2.new(uv.u1, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x0, y1, z0), normal: n, uv: Vec2.new(uv.u1, uv.v1)),
+            VertexP3N3U2(pos: Vec3.new(x1, y1, z0), normal: n, uv: Vec2.new(uv.u0, uv.v1))
+        )
+    elif(face == 4):
+        // +X right
+        Vec3 n = Vec3.new(1.0f32, 0.0f32, 0.0f32)
+        batch.push_quad(
+            VertexP3N3U2(pos: Vec3.new(x1, y0, z1), normal: n, uv: Vec2.new(uv.u0, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y0, z0), normal: n, uv: Vec2.new(uv.u1, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x1, y1, z0), normal: n, uv: Vec2.new(uv.u1, uv.v1)),
+            VertexP3N3U2(pos: Vec3.new(x1, y1, z1), normal: n, uv: Vec2.new(uv.u0, uv.v1))
+        )
+    else:
+        // -X left
+        Vec3 n = Vec3.new(-1.0f32, 0.0f32, 0.0f32)
+        batch.push_quad(
+            VertexP3N3U2(pos: Vec3.new(x0, y0, z0), normal: n, uv: Vec2.new(uv.u0, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x0, y0, z1), normal: n, uv: Vec2.new(uv.u1, uv.v0)),
+            VertexP3N3U2(pos: Vec3.new(x0, y1, z1), normal: n, uv: Vec2.new(uv.u1, uv.v1)),
+            VertexP3N3U2(pos: Vec3.new(x0, y1, z0), normal: n, uv: Vec2.new(uv.u0, uv.v1))
+        )
+
+// Face-culled meshing of one chunk into `batch`, returning its draw span.
+pub fn ChunkDrawSpan mesh_chunk_into(*const u8 world, i32 cx, i32 cz, i32 region_idx, inout VertexBatchP3N3U2 batch):
+    u32 first_idx = batch.idx_count as u32
+    i32 ox = cx * CHUNK_X
+    i32 oz = cz * CHUNK_Z
+
+    i32 ly = 0
+    while(ly < CHUNK_Y):
+        i32 lz = 0
+        while(lz < CHUNK_Z):
+            i32 lx = 0
+            while(lx < CHUNK_X):
+                i32 wx = ox + lx
+                i32 wz = oz + lz
+                u8 b = get_world_block(world, wx, ly, wz)
+                if(b != BLOCK_AIR):
+                    if(get_world_block(world, wx, ly + 1, wz) == BLOCK_AIR):
+                        emit_face(batch, wx, ly, wz, 0, b)
+                    if(ly > 0 and get_world_block(world, wx, ly - 1, wz) == BLOCK_AIR):
+                        emit_face(batch, wx, ly, wz, 1, b)
+                    if(get_world_block(world, wx, ly, wz + 1) == BLOCK_AIR):
+                        emit_face(batch, wx, ly, wz, 2, b)
+                    if(get_world_block(world, wx, ly, wz - 1) == BLOCK_AIR):
+                        emit_face(batch, wx, ly, wz, 3, b)
+                    if(get_world_block(world, wx + 1, ly, wz) == BLOCK_AIR):
+                        emit_face(batch, wx, ly, wz, 4, b)
+                    if(get_world_block(world, wx - 1, ly, wz) == BLOCK_AIR):
+                        emit_face(batch, wx, ly, wz, 5, b)
+                lx += 1
+            lz += 1
+        ly += 1
+
+    u32 count = (batch.idx_count as u32) - first_idx
+    Vec3 min_p = Vec3.new(ox as f32, 0.0f32, oz as f32)
+    Vec3 max_p = Vec3.new((ox + CHUNK_X) as f32, CHUNK_Y as f32, (oz + CHUNK_Z) as f32)
+    return ChunkDrawSpan(
+        region_idx: region_idx,
+        first_index: first_idx,
+        index_count: count,
+        aabb: Aabb.new(min_p, max_p)
+    )

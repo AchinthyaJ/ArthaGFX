@@ -27,6 +27,7 @@ pub struct BufferSlot:
     pub u32 gl_usage
     pub usize size
     pub *mut u8 mapped_ptr
+    pub i32 next_free
 
 pub struct TextureSlot:
     pub bool alive
@@ -85,6 +86,7 @@ pub struct GlPools:
     pub u8 device_id
     pub *mut BufferSlot buffers
     pub i32 buffers_hwm
+    pub i32 buffer_free_head
     pub *mut TextureSlot textures
     pub i32 textures_hwm
     pub *mut SamplerSlot samplers
@@ -119,6 +121,7 @@ impl GlPools:
                 device_id: device_id,
                 buffers: bufs,
                 buffers_hwm: 0,
+                buffer_free_head: -1,
                 textures: texs,
                 textures_hwm: 0,
                 samplers: samps,

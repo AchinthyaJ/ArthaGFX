@@ -9,7 +9,7 @@ BUILD_DIR := build
 SHIM_OBJ  := $(BUILD_DIR)/artha_gfx_shim.o
 STDLIB    := $(CURDIR)/src
 
-.PHONY: all shim clear triangle cube test-unit test-abi test-integration test-phase2 test-phase3 bench-build bench-c bench-artha clean
+.PHONY: all shim clear triangle cube voxel test-unit test-abi test-integration test-phase2 test-phase3 test-voxel bench-build bench-c bench-artha clean
 
 all: clear triangle cube
 
@@ -32,6 +32,13 @@ triangle: $(SHIM_OBJ)
 cube: $(SHIM_OBJ)
 	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) examples/03_cube/main.artha --opt=$(OPT) --verify-ir --emit-obj -o $(BUILD_DIR)/cube.o
 	$(CC) $(LDFLAGS) $(BUILD_DIR)/cube.o $(SHIM_OBJ) $(LIBS) -o $(BUILD_DIR)/cube
+
+voxel: $(SHIM_OBJ)
+	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) examples/04_voxel_demo/main.artha --opt=$(OPT) --verify-ir --emit-obj -o $(BUILD_DIR)/voxel.o
+	$(CC) $(LDFLAGS) $(BUILD_DIR)/voxel.o $(SHIM_OBJ) $(LIBS) -o $(BUILD_DIR)/voxel
+
+test-voxel: voxel
+	AGFX_VOXEL_SMOKE=1 ./$(BUILD_DIR)/voxel
 
 test-unit: $(SHIM_OBJ)
 	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) tests/unit/test_phase2_unit.artha --opt=$(OPT) --verify-ir --emit-obj -o $(BUILD_DIR)/test_phase2_unit.o

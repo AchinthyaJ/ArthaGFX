@@ -1,0 +1,151 @@
+// Procedural 128x128 RGBA8 voxel texture atlas (4x4 grid of 32x32 tiles).
+// Lives strictly inside examples/04_voxel_demo/ (ArthaGFX core stays voxel-free).
+
+pub const i32 ATLAS_SIZE = 128
+pub const i32 TILE_SIZE = 32
+pub const i32 ATLAS_TILES_PER_ROW = 4
+pub const usize ATLAS_BYTE_COUNT = 65536usize // 128 * 128 * 4
+
+// Block IDs
+pub const u8 BLOCK_AIR = 0u8
+pub const u8 BLOCK_GRASS = 1u8
+pub const u8 BLOCK_DIRT = 2u8
+pub const u8 BLOCK_STONE = 3u8
+pub const u8 BLOCK_SAND = 4u8
+pub const u8 BLOCK_WATER = 5u8
+pub const u8 BLOCK_WOOD = 6u8
+pub const u8 BLOCK_LEAVES = 7u8
+
+// Atlas tile indices
+pub const i32 TILE_GRASS_TOP = 0
+pub const i32 TILE_GRASS_SIDE = 1
+pub const i32 TILE_DIRT = 2
+pub const i32 TILE_STONE = 3
+pub const i32 TILE_SAND = 4
+pub const i32 TILE_WATER = 5
+pub const i32 TILE_WOOD = 6
+pub const i32 TILE_LEAVES = 7
+
+// Fast deterministic integer hash for crisp pixel texture variation
+fn u32 tex_hash(i32 x, i32 y, i32 seed):
+    u32 h = ((x * 374761393) + (y * 668265263) + (seed * 1442695041)) as u32
+    h = (h ^ (h >> 13u32)) * 1274126177u32
+    return h ^ (h >> 16u32)
+
+fn u8 clamp_u8(i32 v):
+    if(v < 0):
+        return 0u8
+    if(v > 255):
+        return 255u8
+    return v as u8
+
+fn put_pixel(*mut u8 atlas, i32 tile_idx, i32 lx, i32 ly, i32 r, i32 g, i32 b):
+    i32 tx = (tile_idx % ATLAS_TILES_PER_ROW) * TILE_SIZE
+    i32 ty = (tile_idx / ATLAS_TILES_PER_ROW) * TILE_SIZE
+    i32 gx = tx + lx
+    i32 gy = ty + ly
+    usize off = ((gy * ATLAS_SIZE + gx) * 4) as usize
+    unsafe:
+        *(atlas.add(off + 0usize)) = clamp_u8(r)
+        *(atlas.add(off + 1usize)) = clamp_u8(g)
+        *(atlas.add(off + 2usize)) = clamp_u8(b)
+        *(atlas.add(off + 3usize)) = 255u8
+
+pub fn fill_voxel_atlas_128x128(*mut u8 atlas):
+    i32 y = 0
+    while(y < TILE_SIZE):
+        i32 x = 0
+        while(x < TILE_SIZE):
+            // 0: Grass top
+            u32 h0 = tex_hash(x / 2, y / 2, 1)
+            i32 n0 = ((h0 & 31u32) as i32) - 16
+            put_pixel(atlas, TILE_GRASS_TOP, x, y, 82 + n0 / 2, 162 + n0, 62 + n0 / 2)
+
+            // 1: Grass side (top fringe y >= 24 in OpenGL bottom-up UV)
+            u32 h1 = tex_hash(x / 2, y / 2, 2)
+            i32 n1 = ((h1 & 31u32) as i32) - 16
+            i32 fringe = 22 + ((tex_hash(x / 2, 0, 99) & 3u32) as i32)
+            if(y >= fringe):
+                put_pixel(atlas, TILE_GRASS_SIDE, x, y, 78 + n1 / 2, 156 + n1, 58 + n1 / 2)
+            else:
+                put_pixel(atlas, TILE_GRASS_SIDE, x, y, 128 + n1, 88 + n1 / 2, 54 + n1 / 2)
+
+            // 2: Dirt
+            u32 h2 = tex_hash(x / 2, y / 2, 3)
+            i32 n2 = ((h2 & 31u32) as i32) - 16
+            i32 speck = 0
+            if((h2 & 15u32) == 0u32):
+                speck = -22
+            put_pixel(atlas, TILE_DIRT, x, y, 130 + n2 + speck, 90 + n2 / 2 + speck, 56 + n2 / 2 + speck)
+
+            // 3: Stone (subtle block stratification)
+            u32 h3 = tex_hash(x / 2, y / 2, 4)
+            i32 n3 = ((h3 & 31u32) as i32) - 16
+            i32 band = ((y / 8) % 2) * 8 - 4
+            put_pixel(atlas, TILE_STONE, x, y, 128 + n3 + band, 132 + n3 + band, 138 + n3 + band)
+
+            // 4: Sand
+            u32 h4 = tex_hash(x / 2, y / 2, 5)
+            i32 n4 = ((h4 & 15u32) as i32) - 8
+            put_pixel(atlas, TILE_SAND, x, y, 218 + n4, 200 + n4, 146 + n4)
+
+            // 5: Water
+            i32 wave = (((x + y * 2) / 4) % 4) * 5
+            u32 h5 = tex_hash(x / 2, y / 2, 6)
+            i32 n5 = ((h5 & 15u32) as i32) - 8
+            put_pixel(atlas, TILE_WATER, x, y, 42 + wave / 2, 126 + wave + n5, 212 + wave + n5)
+
+            // 6: Wood bark (vertical stripes)
+            u32 h6 = tex_hash(x / 2, y / 4, 7)
+            i32 n6 = ((h6 & 31u32) as i32) - 16
+            i32 stripe = ((x / 4) % 2) * 14 - 7
+            put_pixel(atlas, TILE_WOOD, x, y, 108 + n6 / 2 + stripe, 76 + n6 / 2 + stripe / 2, 48 + n6 / 2)
+
+            // 7: Leaves
+            u32 h7 = tex_hash(x / 2, y / 2, 8)
+            i32 n7 = ((h7 & 63u32) as i32) - 32
+            put_pixel(atlas, TILE_LEAVES, x, y, 44 + n7 / 2, 118 + n7, 42 + n7 / 2)
+
+            x += 1
+        y += 1
+
+// face: 0=+Y(top), 1=-Y(bottom), 2..5=sides
+pub fn i32 tile_for_block_face(u8 block_id, i32 face):
+    if(block_id == BLOCK_GRASS):
+        if(face == 0):
+            return TILE_GRASS_TOP
+        if(face == 1):
+            return TILE_DIRT
+        return TILE_GRASS_SIDE
+    if(block_id == BLOCK_DIRT):
+        return TILE_DIRT
+    if(block_id == BLOCK_STONE):
+        return TILE_STONE
+    if(block_id == BLOCK_SAND):
+        return TILE_SAND
+    if(block_id == BLOCK_WATER):
+        return TILE_WATER
+    if(block_id == BLOCK_WOOD):
+        return TILE_WOOD
+    if(block_id == BLOCK_LEAVES):
+        return TILE_LEAVES
+    return TILE_STONE
+
+pub struct TileUv:
+    pub f32 u0
+    pub f32 v0
+    pub f32 u1
+    pub f32 v1
+
+// Inset slightly to avoid mipmap bleeding between neighboring atlas tiles.
+pub fn TileUv atlas_uv_for_tile(i32 tile_idx):
+    f32 step = 1.0f32 / (ATLAS_TILES_PER_ROW as f32)
+    f32 pad = 0.004f32
+    f32 col = (tile_idx % ATLAS_TILES_PER_ROW) as f32
+    f32 row = (tile_idx / ATLAS_TILES_PER_ROW) as f32
+    return TileUv(
+        u0: col * step + pad,
+        v0: row * step + pad,
+        u1: (col + 1.0f32) * step - pad,
+        v1: (row + 1.0f32) * step - pad
+    )

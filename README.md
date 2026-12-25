@@ -1,85 +1,222 @@
 # ArthaGFX
 
-A general-purpose, high-performance, Artha-first graphics library designed for 3D games, voxel engines, desktop applications, custom OS components, visualization tools, and future native Artha ecosystem software.
+A general-purpose, low-overhead graphics library written primarily in [Artha](https://github.com/AchinthyaJ/Artha) for 3D games, voxel engines, desktop software, visualization tools, and native applications.
 
-> **Honest Status (December 25, 2026): Phases 1, 2 & 3 — `IMPLEMENTED` & Verified.**  
-> Core OpenGL 3.3+ rendering, `artha.gfx.math`, typed 8-byte generation-checked handles, `GlPools`, shadowed `GlState` cache, high-level helpers, instancing, dynamic upload modes (`SubData` / `Orphan` / `Persistent`), GPU timer ring (`GL_TIME_ELAPSED`), CPU geometry batching (`VertexBatchP3N3U2`), matched `BM-01..BM-10` benchmarks vs direct C/OpenGL, ASan/UBSan ABI test, and Phase 1–3 real-OpenGL integration/stress tests all pass on **both Intel UHD (Wayland/EGL, GL 4.6) and NVIDIA Quadro P620 (`prime-run` X11/GLX, GL 3.3)**. See [2026-12-25_phase3.md](benchmarks/results/2026-12-25_phase3.md). Phase 4 (independent voxel engine) and Phase 5 (Vulkan, Jan 2027) are next.
+ArthaGFX targets **OpenGL 3.3+ Core Profile** on x86-64 Linux (Wayland and X11) with optional runtime fast paths for OpenGL 4.2–4.6 capabilities. A Vulkan backend is planned separately and is not yet implemented.
 
----
+ArthaGFX is a graphics library, not a game engine. Scene graphs, ECS, physics, audio, asset importers, and voxel meshing/chunking belong in applications built on top of it.
 
-## Vision & Priorities
+## Overview
 
-1. High rendering performance on modest hardware as well as dedicated GPUs.
-2. Low CPU and GPU memory overhead with zero steady-state render-loop allocations.
-3. Predictable, generation-checked resource ownership matching Artha's Mutable Value Semantics.
-4. Clean, beginner-friendly high-level APIs paired with a precise low-level graphics core.
-5. Extensible backend architecture without premature over-abstraction.
-6. Maximum practical implementation in Artha (minimal C glue only where `arthac 0.2.0` requires it).
-7. Reliable native interoperability (x86-64 Linux, Wayland & X11).
+- **Platform (`artha.gfx.platform`)** — GLFW 3.5+ windowing, HiDPI framebuffer sizing, keyboard/mouse/cursor input, fullscreen/vsync control, and a fixed-size polled event ring buffer (Wayland/EGL and X11/GLX).
+- **Math (`artha.gfx.math`)** — Standalone right-handed, column-major `f32` math (`Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4`, `Quat`, `Aabb`, `Sphere`, `Plane`, `Frustum`, `look_at_rh`, and OpenGL/Vulkan projection helpers).
+- **Graphics Core (`artha.gfx.core`)** — Backend-independent descriptors, `BackendCaps`, `FrameStats`, and 8-byte generation-checked typed handles (`BufferHandle`, `TextureHandle`, `SamplerHandle`, `ShaderHandle`, `PipelineHandle`, `FramebufferHandle`).
+- **OpenGL Backend (`artha.gfx.backend.gl`)** — Shadowed state cache, `calloc`-backed slot pools with shader refcounting, buffers, textures, samplers, GLSL shaders, uniforms/UBOs/SSBOs, pipelines/VAOs, offscreen framebuffers, instanced and base-vertex draws, orphan and persistent coherent uploads (`GL_ARB_buffer_storage`), non-stalling `GL_TIME_ELAPSED` timer ring, and an opt-in native GL escape hatch.
+- **High-Level Helpers (`artha.gfx.render`)** — `Camera`, `Mesh`, `Material`, `RenderTarget`, basic cube/checkerboard primitives, and `VertexBatchP3N3U2` for CPU geometry batching.
 
-**Scope boundary:** ArthaGFX is a **graphics library, not a game engine**. Scene graphs, ECS, physics, audio, asset importers, and voxel meshing/chunking/culling belong in applications built on top of ArthaGFX.
+A minimal C shim (`native/artha_gfx_shim.{h,c}`) handles OpenGL function loading via `glfwGetProcAddress` and GLFW/`GL_KHR_debug` callback bridging where `arthac 0.2.0` lacks function pointers, callbacks, and mutable module globals. All pools, state tracking, math, and rendering logic live in Artha.
 
----
-
-## Architecture at a Glance
+## Architecture
 
 ```text
-Applications (3D Games, Voxel Engines, Desktop Apps, OS UI, Viz)
-  -> High-Level Rendering API  (artha.gfx / artha.gfx.render)
-  -> Graphics Core             (artha.gfx.core)
-  -> Graphics Backend          (artha.gfx.backend.gl  [Vulkan planned Jan 2027])
-  -> Native Graphics API       (OpenGL 3.3+ Core, optional 4.2-4.6 fast paths)
+Application
+  -> High-Level Helpers  (artha.gfx.render)
+  -> Graphics Core       (artha.gfx.core)
+  -> Backend             (artha.gfx.backend.gl)
+  -> Native Graphics API (OpenGL 3.3+ Core)
   -> GPU
 
-Shared independent layers:
-  - Platform Layer (artha.gfx.platform — GLFW 3.5+, Wayland/X11)
-  - Mathematics    (artha.gfx.math — standalone f32 right-handed column-major)
+Independent modules:
+  - Platform  (artha.gfx.platform — GLFW 3.5+)
+  - Math      (artha.gfx.math — f32, no GPU/platform deps)
 ```
 
----
+## Requirements
 
-## Implementation Status
+- **Compiler:** `arthac 0.2.0` (LLVM 23.1.5 C API)
+- **Toolchain:** `clang`, `make`, `mold` (or `ld.lld` / `ld`)
+- **System libraries:** GLFW 3.5+, GLVND `libGL` (`<GL/glcorearb.h>`), `libm`, `libdl`, `libpthread` (Wayland and/or X11)
 
-| Component | Status |
-|---|---|
-| Architecture & specification docs (14 files) | `IMPLEMENTED` |
-| Compiler capability audit (`arthac 0.2.0`, `32f42b3`) | `IMPLEMENTED` (verified locally) |
-| Minimal C glue (`native/artha_gfx_shim.{h,c}`) | `IMPLEMENTED` (Phase 1 + Phase 2 GL 3.3+ entry points) |
-| Platform layer (GLFW 3.5+, Wayland/X11) | `IMPLEMENTED` (Phase 1 subset) |
-| Mathematics module (`artha.gfx.math`) | `IMPLEMENTED` (Vec2/3/4, Mat3/4, Quat, Aabb/Sphere/Frustum, GL/VK projections) |
-| Graphics core (`artha.gfx.core`) | `IMPLEMENTED` (typed 8B handles, descriptors, `BackendCaps`, `FrameStats`) |
-| OpenGL 3.3+ Core backend (`artha.gfx.backend.gl`) | `IMPLEMENTED` (pools, `GlState`, timer ring, persistent/orphan uploads, instancing, SSBOs, FBOs, `native`) |
-| High-level rendering helpers (`artha.gfx.render`) | `IMPLEMENTED` (`Camera`, `Mesh`, `Material`, `RenderTarget`, `VertexBatchP3N3U2`) |
-| Examples (`01_clear`, `02_triangle`, `03_cube`) & tests | `IMPLEMENTED` (unit + ABI ASan/UBSan + Phase 1–3 real GL on Intel UHD & Quadro P620) |
-| Benchmark suite vs direct C/OpenGL (`BM-01..BM-10`) | `IMPLEMENTED` ([2026-12-25_phase3.md](benchmarks/results/2026-12-25_phase3.md)) |
-| Null backend (headless core tests) | `DEFERRED` (optional; not required so far) |
-| Vulkan backend | `DEFERRED` (target Jan 2027; pre-flight verified — see [docs/VULKAN.md](docs/VULKAN.md)) |
-| OpenGL ES / Software / WebGPU backends | `DEFERRED` (future evaluation) |
+## Building & Running
 
----
+```sh
+# Build all examples (clear, triangle, cube)
+make all
 
-## Verified Toolchain Baseline
+# Run examples
+./build/clear
+./build/triangle
+./build/cube
 
-- **Artha compiler:** `arthac 0.2.0` (`llvm-23.1.5-c-api`, tag `v0.2.0`, commit `32f42b3`).
-- **Host:** Intel Core i7-10850H, NVIDIA Quadro P620 (4 GB VRAM, driver `580.196.07`), Intel UHD Graphics (Mesa `26.2.6-arch3.1`), 32 GB RAM, Linux `7.3.4-1-cachyos` (Wayland / Hyprland).
-- **Native deps:** GLFW `3.5.1`, GLVND `libGL.so.1`, `libEGL.so.1`, Wayland `1.26.0`, X11 `1.8.14`, Vulkan loader `1.4.363`, `glslc`, `glslangValidator`, `spirv-val`, `clang 23.1.5`, `gcc 16.2.1`, `mold`.
+# Build & run isolated voxel demo (camera/movement, texture atlas, chunk meshing)
+make voxel
+./build/voxel
+# Controls: WASD fly, Space/E up, Shift/Q down, Arrows or M/Tab mouse-look, R reset, Esc exit
+```
 
----
+### Tests
 
-## Documentation Index
+```sh
+make test-unit          # Math, projection, handle packing, generation retirement
+make test-abi           # #[repr(C)] layout & SysV AMD64 roundtrip (ASan + UBSan)
+make test-integration   # Real OpenGL context, triangle pixels, shader errors, 20x cycles
+make test-phase2        # Handles, state cache, FBO, UV quad, depth-tested cube
+make test-phase3        # Instancing, upload modes, batching, SSBO gating, 2k churn
+```
 
-| File | Contents |
-|---|---|
-| [AGENTS.md](AGENTS.md) | Mandatory development rules, Artha-first policy, compiler constraints, testing gates |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layered architecture, module layout, Mermaid diagrams, verified `arthac 0.2.0` matrix |
-| [docs/API.md](docs/API.md) | Public high-level & low-level APIs, target vs real `arthac 0.2.0` syntax, errors |
-| [docs/PLATFORM.md](docs/PLATFORM.md) | GLFW 3.5+ integration, Wayland/X11, HiDPI, input, event ring buffer |
-| [docs/OPENGL.md](docs/OPENGL.md) | OpenGL 3.3+ Core backend, custom loader, caps, state cache, optimizations |
-| [docs/VULKAN.md](docs/VULKAN.md) | Future January 2027 Vulkan backend architecture & seams |
-| [docs/RESOURCES.md](docs/RESOURCES.md) | Ownership, 8-byte typed generation-checked handles, pools, lifetimes, thread affinity |
-| [docs/MATH.md](docs/MATH.md) | `f32` right-handed column-major math module, GL/VK projections, `libm` bridge |
-| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | Performance principles, provisional budgets, profiling strategy |
-| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Reproducible `BM-01..BM-10` workloads & C/OpenGL comparison protocol |
-| [docs/TESTING.md](docs/TESTING.md) | Unit, ABI, null-backend evaluation, real-GL integration, stress & leak tests |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | `ADR-GFX-001..012` + `UR-01..UR-07` unresolved decisions awaiting approval |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Dependency-ordered Phases 1–5 & minimum path to first triangle |
+### Benchmarks
+
+```sh
+make bench-build
+./build/bench_c_gl
+./build/bench_artha
+
+# NVIDIA PRIME (X11/GLX)
+AGFX_FORCE_X11=1 prime-run ./build/bench_c_gl
+AGFX_FORCE_X11=1 prime-run ./build/bench_artha
+```
+
+Matched C/OpenGL comparison results are recorded in [benchmarks/results/2026-12-25_phase3.md](benchmarks/results/2026-12-25_phase3.md).
+
+## Minimal Example
+
+```python
+import artha.gfx.error
+import artha.gfx.platform.key
+import artha.gfx.platform
+import artha.gfx.core.types
+import artha.gfx.backend.gl
+import artha.gfx.render
+
+fn i32 main():
+    WindowDesc desc = WindowDesc.create(1280, 720, "ArthaGFX")
+    WindowOpenResult wres = Window.open(desc)
+    if(!wres.ok):
+        output(wres.error.message())
+        return 1
+    Window win = wres.take_window()
+
+    GlDeviceCreateMeta meta = GlDevice.init_for_window(win, false)
+    if(!meta.ok):
+        output(meta.error.message())
+        win.close()
+        return 2
+    GlDevice dev = GlDevice.from_meta(meta)
+
+    while(win.is_open()):
+        win.poll_events()
+        if(win.key_down(KEY_ESCAPE)):
+            win.request_close()
+        begin_default_frame(dev, win, Color.dark_slate(), true)
+        end_default_frame(dev, win)
+
+    dev.close()
+    win.close()
+    return 0
+```
+
+Compile with `ARTHA_STDLIB="$(pwd)/src" arthac app.artha --opt=o2 --verify-ir --emit-obj -o app.o` and link against `build/artha_gfx_shim.o -lglfw -lGL -lm -ldl -lpthread`.
+
+## Syntax & Usage
+
+ArthaGFX uses `arthac 0.2.0` indentation syntax (`:` + 4 spaces), type-first declarations, named struct literals, `f32` suffixes for graphics floats, and `case <pattern>:` match arms.
+
+### Buffers, Shaders & Pipelines
+
+```python
+// Vertex & index buffers (Slice[u8] or raw ptr + byte length)
+Result[BufferHandle, GfxError] vres = dev.create_buffer_raw(
+    BufferDesc.vertex(BufferUsage.Static, vbytes), verts_ptr, vbytes
+)
+Result[BufferHandle, GfxError] ires = dev.create_buffer_raw(
+    BufferDesc.index(BufferUsage.Static, ibytes), indices_ptr, ibytes
+)
+
+// Shaders: escape literal `{`/`}` as `{{`/`}}` inside inline Artha strings
+str vert = "#version 330 core\nlayout(location = 0) in vec3 aPos;\nuniform mat4 uMVP;\nvoid main() {{\n    gl_Position = uMVP * vec4(aPos, 1.0);\n}}\n"
+str frag = "#version 330 core\nout vec4 FragColor;\nvoid main() {{\n    FragColor = vec4(1.0, 0.5, 0.2, 1.0);\n}}\n"
+
+ShaderHandle shader = ShaderHandle.invalid()
+match(dev.create_shader(vert, frag)):
+    case Result::[ShaderHandle, GfxError].Ok(h):
+        shader = h
+    case Result::[ShaderHandle, GfxError].Err(e):
+        output(e.message())
+
+PipelineHandle pipe = PipelineHandle.invalid()
+match(dev.create_pipeline(PipelineDesc.standard_3d(shader, VertexLayout.p3n3u2()))):
+    case Result::[PipelineHandle, GfxError].Ok(h):
+        pipe = h
+    case Result::[PipelineHandle, GfxError].Err(e):
+        output(e.message())
+```
+
+### Textures, Samplers & Drawing
+
+```python
+// Textures & samplers
+Result[TextureHandle, GfxError] tres = dev.create_texture_raw(
+    TextureDesc.rgba8(64, 64, true), pixels_ptr, 16384usize
+)
+Result[SamplerHandle, GfxError] sres = dev.create_sampler(SamplerDesc.linear_repeat())
+
+// Partial update (bounds-checked, UNPACK_ALIGNMENT = 1)
+GfxError uerr = dev.update_texture_2d_raw(tex, 0, 0, 16, 16, sub_ptr, 1024usize)
+
+// Low-level pass & draw submission
+i32 loc_mvp = dev.get_uniform_location(shader, "uMVP")
+dev.begin_pass(RenderPassDesc.clear_default(fbw, fbh, Color.dark_slate(), true))
+dev.bind_pipeline(pipe)
+dev.set_uniform_mat4(shader, loc_mvp, mvp)
+dev.bind_texture(0u32, tex, samp)
+dev.bind_vertex_buffer(vbo, 0usize)
+dev.bind_index_buffer(ebo, IndexType.U16, 0usize)
+dev.draw_indexed(36u32, 0)
+dev.end_pass()
+win.swap_buffers()
+```
+
+### High-Level Helpers, Math & Streaming
+
+```python
+// Camera & column-major right-handed transforms
+Camera cam = Camera.perspective(Vec3.new(0.0f32, 0.8f32, 2.8f32), 55.0f32, 0.1f32, 100.0f32)
+Quat rot = Quat.from_euler_yxz(yaw, pitch, 0.0f32)
+Mat4 model = mat4_from_trs(Vec3.zero(), rot, Vec3.one())
+Mat4 mvp = cam.view_proj_gl(aspect).mul(model)
+
+// High-level mesh draw
+begin_default_frame(dev, win, Color.dark_slate(), true)
+draw_mesh_mvp(dev, cube, mat, mvp)
+end_default_frame(dev, win)
+
+// Instancing, persistent uploads & batching
+dev.bind_instance_buffer(inst_vbo, inst_layout, 0usize)
+dev.draw_indexed_instanced(36u32, 10000u32, 0)
+
+Result[BufferHandle, GfxError] pbuf = dev.create_persistent_buffer(
+    BufferDesc.vertex(BufferUsage.Stream, size)
+)
+*mut u8 mapped = dev.persistent_ptr(buf)
+
+VertexBatchP3N3U2 batch = VertexBatchP3N3U2.with_capacity(1024usize, 2048usize)
+batch.push_cube_at(Vec3.new(0.0f32, 0.0f32, 0.0f32), 0.5f32)
+batch.reset()
+batch.close()
+```
+
+## Documentation
+
+- [AGENTS.md](AGENTS.md) — Engineering rules, Artha-first policy, compiler constraints, and testing standards
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Layering, module layout, diagrams, and compiler capabilities
+- [docs/API.md](docs/API.md) — Public high-level and low-level API specifications
+- [docs/PLATFORM.md](docs/PLATFORM.md) — GLFW integration, Wayland/X11, HiDPI, and input ring buffer
+- [docs/OPENGL.md](docs/OPENGL.md) — OpenGL 3.3+ backend, loader, capability detection, and state cache
+- [docs/VULKAN.md](docs/VULKAN.md) — Planned Vulkan backend design and integration seams
+- [docs/RESOURCES.md](docs/RESOURCES.md) — Resource ownership, typed handles, pools, and lifetime rules
+- [docs/MATH.md](docs/MATH.md) — Math types, coordinate conventions, and matrix layout
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — Performance principles and profiling approach
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) — Benchmark workloads and measurement protocol
+- [docs/TESTING.md](docs/TESTING.md) — Unit, ABI, integration, and stress testing matrix
+- [docs/DECISIONS.md](docs/DECISIONS.md) — Architectural decision records
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Milestone plan
