@@ -1,0 +1,50 @@
+// High-level rendering helpers built strictly on top of core + backend.gl.
+// Passes `inout GlDevice` directly so callers own Window & GlDevice cleanly
+// without nested field-projection `inout` restrictions in arthac 0.2.0.
+
+import artha.gfx.error
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.core.caps
+import artha.gfx.math.mat
+import artha.gfx.platform
+import artha.gfx.backend.gl
+import artha.gfx.render.camera
+import artha.gfx.render.mesh
+import artha.gfx.render.material
+import artha.gfx.render.target
+
+pub fn GfxError begin_default_frame(inout GlDevice device, inout Window win, Color clear_color, bool clear_depth):
+    device.reset_frame_stats()
+    Extent2u fb = win.framebuffer_size()
+    if(fb.width == 0u32 or fb.height == 0u32):
+        return GfxError.none()
+    return device.begin_pass(RenderPassDesc.clear_default(fb.width as i32, fb.height as i32, clear_color, clear_depth))
+
+pub fn GfxError draw_mesh_mvp(inout GlDevice device, Mesh mesh, Material mat, Mat4 mvp):
+    GfxError err = device.bind_pipeline(mat.pipeline)
+    if(!err.is_ok()):
+        return err
+    if(mat.loc_mvp >= 0):
+        err = device.set_uniform_mat4(mat.shader, mat.loc_mvp, mvp)
+        if(!err.is_ok()):
+            return err
+    if(mat.loc_tint >= 0):
+        device.set_uniform_vec4(mat.shader, mat.loc_tint, mat.tint.r, mat.tint.g, mat.tint.b, mat.tint.a)
+    if(mat.texture.is_valid()):
+        device.bind_texture(0u32, mat.texture, mat.sampler)
+        if(mat.loc_tex >= 0):
+            device.set_uniform_i32(mat.shader, mat.loc_tex, 0)
+    err = device.bind_vertex_buffer(mesh.vbo, 0usize)
+    if(!err.is_ok()):
+        return err
+    if(mesh.is_indexed()):
+        err = device.bind_index_buffer(mesh.ebo, mesh.index_type, 0usize)
+        if(!err.is_ok()):
+            return err
+        return device.draw_indexed(mesh.index_count, 0)
+    return device.draw(mesh.vertex_count, 0u32)
+
+pub fn end_default_frame(inout GlDevice device, inout Window win):
+    device.end_pass()
+    win.swap_buffers()

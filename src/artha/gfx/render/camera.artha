@@ -1,0 +1,49 @@
+// High-level right-handed 3D camera helper built on artha.gfx.math.
+
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.math.camera
+
+pub struct Camera:
+    pub Vec3 position
+    pub f32 yaw_rad
+    pub f32 pitch_rad
+    pub f32 fovy_rad
+    pub f32 near_z
+    pub f32 far_z
+
+impl Camera:
+    pub fn Camera perspective(Vec3 position, f32 fovy_deg, f32 near_z, f32 far_z):
+        return Camera(
+            position: position,
+            yaw_rad: -PI_F32 * 0.5f32,
+            pitch_rad: 0.0f32,
+            fovy_rad: deg_to_rad(fovy_deg),
+            near_z: near_z,
+            far_z: far_z
+        )
+
+    pub fn Vec3 forward(self):
+        f32 cp = cos_f32(self.pitch_rad)
+        return Vec3(
+            x: cos_f32(self.yaw_rad) * cp,
+            y: sin_f32(self.pitch_rad),
+            z: sin_f32(self.yaw_rad) * cp
+        ).normalize_or_zero()
+
+    pub fn Vec3 right(self):
+        return self.forward().cross(Vec3.unit_y()).normalize_or_zero()
+
+    pub fn Mat4 view_matrix(self):
+        Vec3 target = self.position.add(self.forward())
+        return look_at_rh(self.position, target, Vec3.unit_y())
+
+    pub fn Mat4 proj_matrix_gl(self, f32 aspect):
+        f32 safe_aspect = aspect
+        if(safe_aspect <= 0.001f32):
+            safe_aspect = 1.0f32
+        return perspective_gl_rh(self.fovy_rad, safe_aspect, self.near_z, self.far_z)
+
+    pub fn Mat4 view_proj_gl(self, f32 aspect):
+        return self.proj_matrix_gl(aspect).mul(self.view_matrix())

@@ -1,0 +1,37 @@
+// Phase 1 example 01: OpenGL 3.3 Core window + clear loop.
+
+import artha.gfx.error
+import artha.gfx.platform.key
+import artha.gfx.platform
+import artha.gfx.backend.gl
+import artha.gfx.backend.gl.gl_ffi
+
+fn i32 main():
+    WindowDesc desc = WindowDesc.create(1280, 720, "ArthaGFX — Clear")
+    desc.debug_context = true
+    WindowOpenResult wres = Window.open(desc)
+    if(!wres.ok):
+        output("Failed to open window: {wres.error.message()}")
+        return 1
+    Window win = wres.take_window()
+
+    GlLoadResult gres = GlContext.load(win, true)
+    if(!gres.ok):
+        output("Failed to load OpenGL: {gres.error.message()}")
+        win.close()
+        return 2
+    GlContext gl = gres.ctx
+    output("OpenGL {gl.info.major}.{gl.info.minor} Core ready (KHR_debug={gl.info.has_khr_debug})")
+
+    while(win.is_open()):
+        win.poll_events()
+        if(win.key_down(KEY_ESCAPE)):
+            win.request_close()
+        Extent2u fb = win.framebuffer_size()
+        if(fb.width > 0u32 and fb.height > 0u32):
+            gl.set_viewport(0, 0, fb.width as i32, fb.height as i32)
+            gl.clear_color(0.08f32, 0.12f32, 0.18f32, 1.0f32)
+        win.swap_buffers()
+
+    win.close()
+    return 0

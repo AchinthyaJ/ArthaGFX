@@ -1,0 +1,108 @@
+// General-purpose, backend-agnostic CPU geometry batching helper (Phase 3).
+// Accumulates VertexP3N3U2 + u32 indices into reusable heap buffers (zero per-frame
+// allocation once sized). Contains zero game- or voxel-specific logic.
+
+import artha.gfx.math.vec
+import artha.gfx.render.mesh
+
+extern "C":
+    pub fn *mut u8 calloc(usize nmemb, usize size)
+    pub fn free(*mut u8 ptr)
+
+pub struct VertexBatchP3N3U2:
+    pub *mut VertexP3N3U2 verts
+    pub *mut u32 indices
+    pub usize vert_cap
+    pub usize idx_cap
+    pub usize vert_count
+    pub usize idx_count
+
+impl VertexBatchP3N3U2:
+    pub fn VertexBatchP3N3U2 with_capacity(usize max_verts, usize max_indices):
+        unsafe:
+            *mut VertexP3N3U2 v = calloc(max_verts, size_of::[VertexP3N3U2]()) as *mut VertexP3N3U2
+            *mut u32 ix = calloc(max_indices, size_of::[u32]()) as *mut u32
+            return VertexBatchP3N3U2(
+                verts: v,
+                indices: ix,
+                vert_cap: max_verts,
+                idx_cap: max_indices,
+                vert_count: 0usize,
+                idx_count: 0usize
+            )
+
+    pub fn reset(inout self):
+        self.vert_count = 0usize
+        self.idx_count = 0usize
+
+    pub fn bool push_quad(inout self, VertexP3N3U2 v0, VertexP3N3U2 v1, VertexP3N3U2 v2, VertexP3N3U2 v3):
+        if(self.verts.is_null() or self.indices.is_null()):
+            return false
+        if(self.vert_count + 4usize > self.vert_cap or self.idx_count + 6usize > self.idx_cap):
+            return false
+        u32 base = self.vert_count as u32
+        unsafe:
+            *(self.verts.add(self.vert_count + 0usize)) = v0
+            *(self.verts.add(self.vert_count + 1usize)) = v1
+            *(self.verts.add(self.vert_count + 2usize)) = v2
+            *(self.verts.add(self.vert_count + 3usize)) = v3
+            *(self.indices.add(self.idx_count + 0usize)) = base + 0u32
+            *(self.indices.add(self.idx_count + 1usize)) = base + 1u32
+            *(self.indices.add(self.idx_count + 2usize)) = base + 2u32
+            *(self.indices.add(self.idx_count + 3usize)) = base + 2u32
+            *(self.indices.add(self.idx_count + 4usize)) = base + 3u32
+            *(self.indices.add(self.idx_count + 5usize)) = base + 0u32
+        self.vert_count += 4usize
+        self.idx_count += 6usize
+        return true
+
+    pub fn bool push_cube_at(inout self, Vec3 center, f32 half):
+        if(self.vert_count + 24usize > self.vert_cap or self.idx_count + 36usize > self.idx_cap):
+            return false
+        VertexP3N3U2 zv = VertexP3N3U2(pos: Vec3.zero(), normal: Vec3.unit_z(), uv: Vec2.zero())
+        VertexP3N3U2[24] cv = [zv; 24]
+        fill_cube_vertices(cv)
+        u16[36] ci = [0u16; 36]
+        fill_cube_indices(ci)
+        u32 base = self.vert_count as u32
+        f32 scale = half * 2.0f32
+        i32 i = 0
+        unsafe:
+            while(i < 24):
+                VertexP3N3U2 src = cv[i]
+                Vec3 p = Vec3(
+                    x: src.pos.x * scale + center.x,
+                    y: src.pos.y * scale + center.y,
+                    z: src.pos.z * scale + center.z
+                )
+                *(self.verts.add(self.vert_count + (i as usize))) = VertexP3N3U2(pos: p, normal: src.normal, uv: src.uv)
+                i += 1
+            i32 j = 0
+            while(j < 36):
+                *(self.indices.add(self.idx_count + (j as usize))) = base + (ci[j] as u32)
+                j += 1
+        self.vert_count += 24usize
+        self.idx_count += 36usize
+        return true
+
+    pub fn usize vertex_bytes(self):
+        return self.vert_count * size_of::[VertexP3N3U2]()
+
+    pub fn usize index_bytes(self):
+        return self.idx_count * size_of::[u32]()
+
+    pub fn close(inout self):
+        unsafe:
+            if(!self.verts.is_null()):
+                free(self.verts as *mut u8)
+                self.verts = 0 as *mut VertexP3N3U2
+            if(!self.indices.is_null()):
+                free(self.indices as *mut u8)
+                self.indices = 0 as *mut u32
+        self.vert_cap = 0usize
+        self.idx_cap = 0usize
+        self.vert_count = 0usize
+        self.idx_count = 0usize
+
+    fn drop(inout self):
+        self.close()

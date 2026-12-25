@@ -1,0 +1,74 @@
+// Minimal extern "C" bindings to C libm f32 functions.
+// Swap to LLVM intrinsics once arthac implements core.math (CR-04).
+
+pub const f32 PI_F32 = 3.14159265f32
+pub const f32 TAU_F32 = 6.28318530f32
+pub const f32 EPS_F32 = 0.000001f32
+pub const f32 EPS_LEN_SQ_F32 = 0.000000000001f32
+
+extern "C":
+    pub fn f32 sqrtf(f32 x)
+    pub fn f32 sinf(f32 x)
+    pub fn f32 cosf(f32 x)
+    pub fn f32 tanf(f32 x)
+    pub fn f32 asinf(f32 x)
+    pub fn f32 acosf(f32 x)
+    pub fn f32 atan2f(f32 y, f32 x)
+    pub fn f32 fabsf(f32 x)
+    pub fn f32 floorf(f32 x)
+    pub fn f32 ceilf(f32 x)
+    pub fn f32 fmodf(f32 x, f32 y)
+    pub fn f32 powf(f32 x, f32 y)
+
+pub fn f32 abs_f32(f32 x):
+    unsafe:
+        return fabsf(x)
+
+pub fn f32 sqrt_f32(f32 x):
+    unsafe:
+        return sqrtf(x)
+
+pub fn f32 sin_f32(f32 x):
+    unsafe:
+        return sinf(x)
+
+pub fn f32 cos_f32(f32 x):
+    unsafe:
+        return cosf(x)
+
+pub fn f32 tan_f32(f32 x):
+    unsafe:
+        return tanf(x)
+
+pub fn f32 acos_f32(f32 x):
+    unsafe:
+        return acosf(x)
+
+pub fn f32 atan2_f32(f32 y, f32 x):
+    unsafe:
+        return atan2f(y, x)
+
+pub fn f32 min_f32(f32 a, f32 b):
+    if(a < b):
+        return a
+    return b
+
+pub fn f32 max_f32(f32 a, f32 b):
+    if(a > b):
+        return a
+    return b
+
+pub fn f32 clamp_f32(f32 x, f32 lo, f32 hi):
+    return max_f32(lo, min_f32(x, hi))
+
+pub fn f32 lerp_f32(f32 a, f32 b, f32 t):
+    return a + (b - a) * t
+
+pub fn f32 deg_to_rad(f32 deg):
+    return deg * (PI_F32 / 180.0f32)
+
+pub fn f32 rad_to_deg(f32 rad):
+    return rad * (180.0f32 / PI_F32)
+
+pub fn bool approx_eq_f32(f32 a, f32 b, f32 eps):
+    return abs_f32(a - b) <= eps

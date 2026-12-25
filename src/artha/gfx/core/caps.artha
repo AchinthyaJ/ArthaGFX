@@ -1,0 +1,83 @@
+// Backend capability flags & lightweight per-frame / resource counters.
+
+pub struct BackendCaps:
+    pub i32 major
+    pub i32 minor
+    pub bool has_dsa
+    pub bool has_buffer_storage
+    pub bool has_tex_storage
+    pub bool has_attrib_binding
+    pub bool has_base_instance
+    pub bool has_ssbo
+    pub bool has_mdi
+    pub bool has_khr_debug
+    pub bool has_timer_query
+    pub bool has_anisotropy
+    pub bool has_clip_control
+    pub i32 max_texture_size
+    pub i32 max_texture_units
+    pub i32 max_ubo_size
+    pub i32 max_ubo_bindings
+    pub i32 ubo_offset_align
+    pub i32 max_vertex_attribs
+    pub i32 max_color_attachments
+    pub i32 max_samples
+    pub f32 max_anisotropy
+
+impl BackendCaps:
+    pub fn BackendCaps empty():
+        return BackendCaps(
+            major: 0,
+            minor: 0,
+            has_dsa: false,
+            has_buffer_storage: false,
+            has_tex_storage: false,
+            has_attrib_binding: false,
+            has_base_instance: false,
+            has_ssbo: false,
+            has_mdi: false,
+            has_khr_debug: false,
+            has_timer_query: false,
+            has_anisotropy: false,
+            has_clip_control: false,
+            max_texture_size: 0,
+            max_texture_units: 0,
+            max_ubo_size: 0,
+            max_ubo_bindings: 0,
+            ubo_offset_align: 256,
+            max_vertex_attribs: 0,
+            max_color_attachments: 0,
+            max_samples: 0,
+            max_anisotropy: 1.0f32
+        )
+
+pub struct FrameStats:
+    pub u64 draw_calls
+    pub u64 indexed_draws
+    pub u64 instanced_draws
+    pub u64 triangles_submitted
+    pub u64 buffer_uploads
+    pub u64 bytes_uploaded
+    pub u64 texture_uploads
+    pub u64 state_changes_program
+    pub u64 state_changes_vao
+    pub u64 state_changes_texture
+    pub u64 state_changes_fbo
+    pub u64 state_changes_pipeline
+
+impl FrameStats:
+    pub fn FrameStats zero():
+        return FrameStats(
+            draw_calls: 0u64,
+            indexed_draws: 0u64,
+            instanced_draws: 0u64,
+            triangles_submitted: 0u64,
+            buffer_uploads: 0u64,
+            bytes_uploaded: 0u64,
+            texture_uploads: 0u64,
+            state_changes_program: 0u64,
+            state_changes_vao: 0u64,
+            state_changes_texture: 0u64,
+            state_changes_fbo: 0u64,
+            state_changes_pipeline: 0u64
+        )

@@ -1,0 +1,36 @@
+// High-level Material holding pipeline/shader/texture/sampler handles & tint color.
+
+import artha.gfx.core.handles
+import artha.gfx.core.types
+
+pub struct Material:
+    pub PipelineHandle pipeline
+    pub ShaderHandle shader
+    pub TextureHandle texture
+    pub SamplerHandle sampler
+    pub Color tint
+    pub i32 loc_mvp
+    pub i32 loc_tint
+    pub i32 loc_tex
+
+impl Material:
+    pub fn Material new(
+        PipelineHandle pipeline,
+        ShaderHandle shader,
+        TextureHandle texture,
+        SamplerHandle sampler,
+        Color tint,
+        i32 loc_mvp,
+        i32 loc_tint,
+        i32 loc_tex
+    ):
+        return Material(
+            pipeline: pipeline,
+            shader: shader,
+            texture: texture,
+            sampler: sampler,
+            tint: tint,
+            loc_mvp: loc_mvp,
+            loc_tint: loc_tint,
+            loc_tex: loc_tex
+        )

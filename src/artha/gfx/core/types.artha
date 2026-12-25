@@ -1,0 +1,258 @@
+// Backend-independent graphics core descriptors & state enums.
+// Zero OpenGL or Vulkan constants allowed in this module.
+
+import artha.gfx.core.handles
+
+pub enum Backend:
+    OpenGL
+    Vulkan
+
+pub enum BufferUsage:
+    Static
+    Dynamic
+    Stream
+
+pub enum BufferTarget:
+    Vertex
+    Index
+    Uniform
+    Storage
+
+pub enum IndexType:
+    U16
+    U32
+
+pub enum Topology:
+    Triangles
+    Lines
+    Points
+
+pub enum TextureFormat:
+    RGBA8
+    SRGB8_ALPHA8
+    RGB8
+    R8
+    RG8
+    Depth24Stencil8
+    Depth32F
+
+pub enum FilterMode:
+    Nearest
+    Linear
+    LinearMipmapLinear
+
+pub enum WrapMode:
+    Repeat
+    MirroredRepeat
+    ClampToEdge
+
+pub enum CompareFunc:
+    Less
+    LessEqual
+    Greater
+    Always
+
+pub enum CullMode:
+    None
+    Back
+    Front
+
+pub enum BlendMode:
+    Opaque
+    Alpha
+
+pub enum VertexFormat:
+    Float2
+    Float3
+    Float4
+    UByte4Norm
+
+#[repr(C)]
+pub struct Color:
+    pub f32 r
+    pub f32 g
+    pub f32 b
+    pub f32 a
+
+impl Color:
+    pub fn Color rgba(f32 r, f32 g, f32 b, f32 a):
+        return Color(r: r, g: g, b: b, a: a)
+
+    pub fn Color black():
+        return Color(r: 0.0f32, g: 0.0f32, b: 0.0f32, a: 1.0f32)
+
+    pub fn Color white():
+        return Color(r: 1.0f32, g: 1.0f32, b: 1.0f32, a: 1.0f32)
+
+    pub fn Color red():
+        return Color(r: 1.0f32, g: 0.0f32, b: 0.0f32, a: 1.0f32)
+
+    pub fn Color green():
+        return Color(r: 0.0f32, g: 1.0f32, b: 0.0f32, a: 1.0f32)
+
+    pub fn Color blue():
+        return Color(r: 0.0f32, g: 0.0f32, b: 1.0f32, a: 1.0f32)
+
+    pub fn Color dark_slate():
+        return Color(r: 0.06f32, g: 0.08f32, b: 0.12f32, a: 1.0f32)
+
+pub struct Viewport:
+    pub i32 x
+    pub i32 y
+    pub i32 width
+    pub i32 height
+
+pub struct Rect2i:
+    pub i32 x
+    pub i32 y
+    pub i32 width
+    pub i32 height
+
+pub struct BufferDesc:
+    pub BufferTarget target
+    pub BufferUsage usage
+    pub usize size
+
+impl BufferDesc:
+    pub fn BufferDesc vertex(BufferUsage usage, usize size):
+        return BufferDesc(target: BufferTarget.Vertex, usage: usage, size: size)
+
+    pub fn BufferDesc index(BufferUsage usage, usize size):
+        return BufferDesc(target: BufferTarget.Index, usage: usage, size: size)
+
+    pub fn BufferDesc uniform(BufferUsage usage, usize size):
+        return BufferDesc(target: BufferTarget.Uniform, usage: usage, size: size)
+
+    pub fn BufferDesc storage(BufferUsage usage, usize size):
+        return BufferDesc(target: BufferTarget.Storage, usage: usage, size: size)
+
+pub struct TextureDesc:
+    pub i32 width
+    pub i32 height
+    pub TextureFormat format
+    pub bool generate_mipmaps
+
+impl TextureDesc:
+    pub fn TextureDesc rgba8(i32 width, i32 height, bool mipmaps):
+        return TextureDesc(width: width, height: height, format: TextureFormat.RGBA8, generate_mipmaps: mipmaps)
+
+    pub fn TextureDesc depth32f(i32 width, i32 height):
+        return TextureDesc(width: width, height: height, format: TextureFormat.Depth32F, generate_mipmaps: false)
+
+pub struct SamplerDesc:
+    pub FilterMode min_filter
+    pub FilterMode mag_filter
+    pub WrapMode wrap_u
+    pub WrapMode wrap_v
+    pub f32 max_anisotropy
+
+impl SamplerDesc:
+    pub fn SamplerDesc linear_repeat():
+        return SamplerDesc(
+            min_filter: FilterMode.LinearMipmapLinear,
+            mag_filter: FilterMode.Linear,
+            wrap_u: WrapMode.Repeat,
+            wrap_v: WrapMode.Repeat,
+            max_anisotropy: 1.0f32
+        )
+
+    pub fn SamplerDesc nearest_clamp():
+        return SamplerDesc(
+            min_filter: FilterMode.Nearest,
+            mag_filter: FilterMode.Nearest,
+            wrap_u: WrapMode.ClampToEdge,
+            wrap_v: WrapMode.ClampToEdge,
+            max_anisotropy: 1.0f32
+        )
+
+pub struct VertexAttr:
+    pub u32 location
+    pub VertexFormat format
+    pub u32 offset
+    pub u32 divisor
+
+pub struct VertexLayout:
+    pub i32 stride
+    pub u32 attr_count
+    pub VertexAttr[8] attrs
+
+impl VertexLayout:
+    pub fn VertexLayout empty(i32 stride):
+        VertexAttr z = VertexAttr(location: 0u32, format: VertexFormat.Float3, offset: 0u32, divisor: 0u32)
+        return VertexLayout(stride: stride, attr_count: 0u32, attrs: [z; 8])
+
+    pub fn VertexLayout with_attr(self, u32 location, VertexFormat format, u32 offset, u32 divisor):
+        VertexLayout out = self
+        if(out.attr_count < 8u32):
+            out.attrs[out.attr_count as i32] = VertexAttr(
+                location: location,
+                format: format,
+                offset: offset,
+                divisor: divisor
+            )
+            out.attr_count += 1u32
+        return out
+
+    // Standard 32-byte interleaved vertex: pos(vec3@0), normal(vec3@12), uv(vec2@24)
+    pub fn VertexLayout p3n3u2():
+        VertexLayout l = VertexLayout.empty(32)
+        l = l.with_attr(0u32, VertexFormat.Float3, 0u32, 0u32)
+        l = l.with_attr(1u32, VertexFormat.Float3, 12u32, 0u32)
+        l = l.with_attr(2u32, VertexFormat.Float2, 24u32, 0u32)
+        return l
+
+pub struct PipelineDesc:
+    pub ShaderHandle shader
+    pub VertexLayout layout
+    pub Topology topology
+    pub bool depth_test
+    pub bool depth_write
+    pub CompareFunc depth_func
+    pub CullMode cull_mode
+    pub BlendMode blend_mode
+
+impl PipelineDesc:
+    pub fn PipelineDesc standard_3d(ShaderHandle shader, VertexLayout layout):
+        return PipelineDesc(
+            shader: shader,
+            layout: layout,
+            topology: Topology.Triangles,
+            depth_test: true,
+            depth_write: true,
+            depth_func: CompareFunc.Less,
+            cull_mode: CullMode.Back,
+            blend_mode: BlendMode.Opaque
+        )
+
+pub struct FramebufferDesc:
+    pub TextureHandle color_tex
+    pub TextureHandle depth_tex
+
+pub struct RenderPassDesc:
+    pub FramebufferHandle target
+    pub Viewport viewport
+    pub bool clear_color_flag
+    pub Color clear_color
+    pub bool clear_depth_flag
+    pub f64 clear_depth
+
+impl RenderPassDesc:
+    pub fn RenderPassDesc clear_default(i32 width, i32 height, Color color, bool clear_depth):
+        return RenderPassDesc(
+            target: FramebufferHandle.default_target(),
+            viewport: Viewport(x: 0, y: 0, width: width, height: height),
+            clear_color_flag: true,
+            clear_color: color,
+            clear_depth_flag: clear_depth,
+            clear_depth: 1.0
+        )
+
+    pub fn RenderPassDesc offscreen(FramebufferHandle fbo, i32 width, i32 height, Color color, bool clear_depth):
+        return RenderPassDesc(
+            target: fbo,
+            viewport: Viewport(x: 0, y: 0, width: width, height: height),
+            clear_color_flag: true,
+            clear_color: color,
+            clear_depth_flag: clear_depth,
+            clear_depth: 1.0
+        )

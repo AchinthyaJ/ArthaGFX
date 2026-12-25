@@ -1,0 +1,230 @@
+// Tier 4 real OpenGL 3.3+ Core integration test for Phase 1 exit gate.
+// Verifies: context creation, GL 3.3+ version, shader error diagnostics,
+// triangle rendering + glReadPixels check, 0 GL errors, reverse close safety,
+// double-close idempotency, and 20x repeated init/shutdown cycles.
+
+import artha.core.option
+import artha.gfx.error
+import artha.gfx.platform.key
+import artha.gfx.platform.glfw_ffi
+import artha.gfx.platform
+import artha.gfx.backend.gl
+import artha.gfx.backend.gl.gl_ffi
+
+fn i32 abs_i32(i32 x):
+    if(x < 0):
+        return -x
+    return x
+
+fn i32 run_triangle_and_lifetime_test(i32 platform_hint, str label):
+    WindowDesc desc = WindowDesc.create(640, 480, "ArthaGFX Phase1 Test")
+    desc.debug_context = true
+    desc.vsync = false
+    desc.platform_hint = platform_hint
+
+    WindowOpenResult wres = Window.open(desc)
+    if(!wres.ok):
+        output("FAIL [{label}]: window open failed: {wres.error.message()}")
+        return 1
+    Window win = wres.take_window()
+
+    if(!win.is_alive() or !win.is_owner_thread()):
+        output("FAIL [{label}]: window alive/thread check failed")
+        win.close()
+        return 2
+
+    GlLoadResult gres = GlContext.load(win, true)
+    if(!gres.ok):
+        output("FAIL [{label}]: GL load failed: {gres.error.message()}")
+        win.close()
+        return 3
+    GlContext gl = gres.ctx
+    if(gl.info.major < 3 or (gl.info.major == 3 and gl.info.minor < 3)):
+        output("FAIL [{label}]: GL version < 3.3")
+        win.close()
+        return 4
+    output("INFO [{label}]: OpenGL {gl.info.major}.{gl.info.minor} Core (KHR_debug={gl.info.has_khr_debug}, timer_query={gl.info.has_timer_query})")
+
+    // 1. Verify bad vertex shader fails cleanly with ShaderCompileFailed
+    str bad_vert = "#version 330 core\nTHIS IS INVALID GLSL;\n"
+    str good_frag = "#version 330 core\nin vec3 vColor;\nout vec4 FragColor;\nvoid main() {{\n    FragColor = vec4(vColor, 1.0);\n}}\n"
+    Result[u32, GfxError] bad_res = gl.create_program_vf(bad_vert, good_frag)
+    bool caught_bad = false
+    match(bad_res):
+        case Result::[u32, GfxError].Ok(id):
+            unsafe:
+                agfx_gl_delete_program(id)
+        case Result::[u32, GfxError].Err(e):
+            if(e.code == GfxErrorCode.ShaderCompileFailed):
+                caught_bad = true
+    if(!caught_bad):
+        output("FAIL [{label}]: invalid shader did not return ShaderCompileFailed")
+        win.close()
+        return 5
+
+    // 2. Verify link failure (missing main) returns ShaderLinkFailed
+    str nomain_vert = "#version 330 core\nlayout(location = 0) in vec2 aPos;\n"
+    Result[u32, GfxError] link_res = gl.create_program_vf(nomain_vert, good_frag)
+    bool caught_link = false
+    match(link_res):
+        case Result::[u32, GfxError].Ok(id):
+            unsafe:
+                agfx_gl_delete_program(id)
+        case Result::[u32, GfxError].Err(e):
+            if(e.code == GfxErrorCode.ShaderLinkFailed):
+                caught_link = true
+    if(!caught_link):
+        output("FAIL [{label}]: broken link did not return ShaderLinkFailed")
+        win.close()
+        return 6
+
+    // Drain any harmless errors (should already be 0)
+    u32 pre_err = gl.drain_errors()
+    if(pre_err != GL_NO_ERROR):
+        output("FAIL [{label}]: unexpected GL error after shader tests: {pre_err}")
+        win.close()
+        return 7
+
+    // 3. Valid triangle shader & draw + pixel readback
+    str good_vert = "#version 330 core\nlayout(location = 0) in vec2 aPos;\nlayout(location = 1) in vec3 aColor;\nout vec3 vColor;\nvoid main() {{\n    vColor = aColor;\n    gl_Position = vec4(aPos, 0.0, 1.0);\n}}\n"
+    Result[u32, GfxError] pres = gl.create_program_vf(good_vert, good_frag)
+    u32 prog = 0u32
+    match(pres):
+        case Result::[u32, GfxError].Ok(id):
+            prog = id
+        case Result::[u32, GfxError].Err(e):
+            output("FAIL [{label}]: valid shader failed: {e.message()}")
+            win.close()
+            return 8
+
+    // Big centered RGB triangle covering (0, 0)
+    f32[15] verts = [
+         0.0f32,  0.8f32, 1.0f32, 0.0f32, 0.0f32,
+        -0.8f32, -0.8f32, 0.0f32, 1.0f32, 0.0f32,
+         0.8f32, -0.8f32, 0.0f32, 0.0f32, 1.0f32
+    ]
+    u32 vao = 0u32
+    u32 vbo = 0u32
+    unsafe:
+        agfx_gl_gen_vertex_arrays(1, addr_of_mut(vao))
+        agfx_gl_bind_vertex_array(vao)
+        agfx_gl_gen_buffers(1, addr_of_mut(vbo))
+        agfx_gl_bind_buffer(GL_ARRAY_BUFFER, vbo)
+        agfx_gl_buffer_data(GL_ARRAY_BUFFER, 60isize, verts.as_ptr() as *const u8, GL_STATIC_DRAW)
+        agfx_gl_enable_vertex_attrib_array(0u32)
+        agfx_gl_vertex_attrib_pointer(0u32, 2, GL_FLOAT, 0u8, 20, 0usize)
+        agfx_gl_enable_vertex_attrib_array(1u32)
+        agfx_gl_vertex_attrib_pointer(1u32, 3, GL_FLOAT, 0u8, 20, 8usize)
+
+    // Warm up one swap so Wayland/EGL allocates the compositor-sized backbuffer
+    win.poll_events()
+    win.swap_buffers()
+    win.poll_events()
+    Extent2u fb = win.framebuffer_size()
+    if(fb.width == 0u32 or fb.height == 0u32):
+        output("FAIL [{label}]: zero framebuffer size")
+        win.close()
+        return 9
+
+    gl.set_viewport(0, 0, fb.width as i32, fb.height as i32)
+    // Clear color ~(15, 20, 31) in u8
+    gl.clear_color(0.06f32, 0.08f32, 0.12f32, 1.0f32)
+    unsafe:
+        agfx_gl_use_program(prog)
+        agfx_gl_bind_vertex_array(vao)
+        agfx_gl_draw_arrays(GL_TRIANGLES, 0, 3)
+        agfx_gl_finish()
+
+    // Read center & corner pixels from backbuffer before swap
+    u8[4] center_px = [0u8; 4]
+    u8[4] corner_px = [0u8; 4]
+    i32 cx = (fb.width as i32) / 2
+    i32 cy = (fb.height as i32) / 2
+    unsafe:
+        agfx_gl_pixel_storei(GL_PACK_ALIGNMENT, 1)
+        agfx_gl_read_pixels(cx, cy, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, center_px.as_mut_ptr())
+        agfx_gl_read_pixels(2, 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, corner_px.as_mut_ptr())
+
+    win.swap_buffers()
+
+    u32 draw_err = gl.drain_errors()
+    if(draw_err != GL_NO_ERROR):
+        output("FAIL [{label}]: GL error during draw: {draw_err}")
+        win.close()
+        return 10
+
+    output("INFO [{label}]: fb={fb.width}x{fb.height} corner=({corner_px[0]},{corner_px[1]},{corner_px[2]},{corner_px[3]}) center=({center_px[0]},{center_px[1]},{center_px[2]},{center_px[3]})")
+
+    // Verify corner matches clear color within +-3
+    if(abs_i32((corner_px[0] as i32) - 15) > 3 or abs_i32((corner_px[1] as i32) - 20) > 3 or abs_i32((corner_px[2] as i32) - 31) > 3):
+        output("FAIL [{label}]: corner pixel does not match clear color")
+        win.close()
+        return 11
+
+    // Verify center pixel is inside the triangle (interpolated RGB around 127/64/64)
+    if((center_px[0] as i32) < 60 or (center_px[1] as i32) < 30 or (center_px[2] as i32) < 30):
+        output("FAIL [{label}]: center pixel does not show rendered triangle")
+        win.close()
+        return 12
+
+    // 4. Clean GPU teardown before window close
+    unsafe:
+        agfx_gl_use_program(0u32)
+        agfx_gl_bind_vertex_array(0u32)
+        agfx_gl_delete_program(prog)
+        agfx_gl_delete_buffers(1, addr_of(vbo))
+        agfx_gl_delete_vertex_arrays(1, addr_of(vao))
+
+    // 5. Reverse close guard: close window first, verify GL calls return ContextDestroyed
+    win.close()
+    win.close() // Double close must be a safe no-op!
+    if(win.is_alive()):
+        output("FAIL [{label}]: window still alive after close()")
+        return 13
+    GfxError dead_clear = gl.clear_color(0.0f32, 0.0f32, 0.0f32, 1.0f32)
+    if(dead_clear.code != GfxErrorCode.ContextDestroyed):
+        output("FAIL [{label}]: clear_color after close did not return ContextDestroyed")
+        return 14
+    GfxError dead_vp = gl.set_viewport(0, 0, 100, 100)
+    if(dead_vp.code != GfxErrorCode.ContextDestroyed):
+        output("FAIL [{label}]: set_viewport after close did not return ContextDestroyed")
+        return 15
+
+    return 0
+
+fn i32 test_repeated_init_shutdown(i32 cycles):
+    i32 i = 0
+    while(i < cycles):
+        WindowDesc desc = WindowDesc.create(320, 240, "Cycle Test")
+        desc.vsync = false
+        WindowOpenResult wres = Window.open(desc)
+        if(!wres.ok):
+            output("FAIL [cycles]: open failed at cycle {i}")
+            return 1
+        Window win = wres.take_window()
+        GlLoadResult gres = GlContext.load(win, false)
+        if(!gres.ok):
+            output("FAIL [cycles]: gl load failed at cycle {i}")
+            win.close()
+            return 2
+        GlContext gl = gres.ctx
+        gl.clear_color(0.1f32, 0.2f32, 0.3f32, 1.0f32)
+        win.swap_buffers()
+        win.close()
+        i += 1
+    unsafe:
+        if(agfx_win_live_count() != 0 or agfx_glfw_is_initialized() != 0):
+            output("FAIL [cycles]: GLFW still initialized or live count non-zero")
+            return 3
+    output("PASS [cycles]: {cycles} sequential open/load/clear/close cycles clean")
+    return 0
+
+fn i32 main():
+    i32 rc = run_triangle_and_lifetime_test(PLATFORM_ANY, "default")
+    if(rc != 0):
+        return rc
+    i32 crc = test_repeated_init_shutdown(20)
+    if(crc != 0):
+        return 20 + crc
+    output("PASS: Phase 1 real OpenGL 3.3+ integration tests succeeded")
+    return 0

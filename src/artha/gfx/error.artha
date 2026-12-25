@@ -1,0 +1,74 @@
+// Error types for ArthaGFX (Phase 1 baseline).
+// Unit-only enum + Copy struct avoids E0099 on `Result[T, GfxError]` payloads.
+
+pub enum GfxErrorCode:
+    None
+    InvalidArgument
+    PlatformInitFailed
+    WindowCreateFailed
+    ContextCreateFailed
+    UnsupportedBackend
+    UnsupportedFeature
+    GlLoaderFailed
+    ShaderCompileFailed
+    ShaderLinkFailed
+    InvalidHandle
+    ContextDestroyed
+    WrongThread
+    BufferOutOfBounds
+    TextureFormatUnsupported
+    FramebufferIncomplete
+    OutOfMemory
+    IoFailed
+
+pub struct GfxError:
+    pub GfxErrorCode code
+
+impl GfxError:
+    pub fn GfxError none():
+        return GfxError(code: GfxErrorCode.None)
+
+    pub fn GfxError make(GfxErrorCode code):
+        return GfxError(code: code)
+
+    pub fn bool is_ok(self):
+        return self.code == GfxErrorCode.None
+
+    pub fn str message(self):
+        match(self.code):
+            case GfxErrorCode.None:
+                return "no error"
+            case GfxErrorCode.InvalidArgument:
+                return "invalid argument"
+            case GfxErrorCode.PlatformInitFailed:
+                return "platform initialization failed"
+            case GfxErrorCode.WindowCreateFailed:
+                return "window creation failed"
+            case GfxErrorCode.ContextCreateFailed:
+                return "graphics context creation failed"
+            case GfxErrorCode.UnsupportedBackend:
+                return "unsupported backend"
+            case GfxErrorCode.UnsupportedFeature:
+                return "unsupported feature on active backend/device"
+            case GfxErrorCode.GlLoaderFailed:
+                return "OpenGL 3.3+ function loader failed"
+            case GfxErrorCode.ShaderCompileFailed:
+                return "shader compilation failed"
+            case GfxErrorCode.ShaderLinkFailed:
+                return "shader linking failed"
+            case GfxErrorCode.InvalidHandle:
+                return "invalid or stale resource handle"
+            case GfxErrorCode.ContextDestroyed:
+                return "graphics context has been destroyed"
+            case GfxErrorCode.WrongThread:
+                return "called from wrong thread (context is thread-affine)"
+            case GfxErrorCode.BufferOutOfBounds:
+                return "buffer offset/size out of bounds"
+            case GfxErrorCode.TextureFormatUnsupported:
+                return "unsupported texture format"
+            case GfxErrorCode.FramebufferIncomplete:
+                return "framebuffer is incomplete"
+            case GfxErrorCode.OutOfMemory:
+                return "out of memory"
+            case GfxErrorCode.IoFailed:
+                return "I/O error"

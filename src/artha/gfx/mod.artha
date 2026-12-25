@@ -1,0 +1,9 @@
+// ArthaGFX public root facade (Phase 2 baseline).
+
+import artha.gfx.error
+import artha.gfx.math
+import artha.gfx.platform.key
+import artha.gfx.platform
+import artha.gfx.core
+import artha.gfx.backend.gl
+import artha.gfx.render

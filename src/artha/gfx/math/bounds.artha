@@ -1,0 +1,128 @@
+// Bounding volumes: Aabb, Sphere, Plane, Frustum (Gribb-Hartmann extraction).
+
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+
+#[repr(C)]
+pub struct Aabb:
+    pub Vec3 min_p
+    pub Vec3 max_p
+
+#[repr(C)]
+pub struct Sphere:
+    pub Vec3 center
+    pub f32 radius
+
+#[repr(C)]
+pub struct Plane:
+    pub Vec3 normal
+    pub f32 d
+
+#[repr(C)]
+pub struct Frustum:
+    pub Plane[6] planes
+
+impl Aabb:
+    pub fn Aabb new(Vec3 min_p, Vec3 max_p):
+        return Aabb(min_p: min_p, max_p: max_p)
+
+    pub fn Vec3 center(self):
+        return self.min_p.add(self.max_p).scale(0.5f32)
+
+    pub fn Vec3 extents(self):
+        return self.max_p.sub(self.min_p).scale(0.5f32)
+
+    pub fn bool contains_point(self, Vec3 p):
+        return p.x >= self.min_p.x and p.x <= self.max_p.x and p.y >= self.min_p.y and p.y <= self.max_p.y and p.z >= self.min_p.z and p.z <= self.max_p.z
+
+    pub fn bool intersects_aabb(self, Aabb b):
+        return self.min_p.x <= b.max_p.x and self.max_p.x >= b.min_p.x and self.min_p.y <= b.max_p.y and self.max_p.y >= b.min_p.y and self.min_p.z <= b.max_p.z and self.max_p.z >= b.min_p.z
+
+    pub fn bool intersects_sphere(self, Sphere s):
+        f32 cx = clamp_f32(s.center.x, self.min_p.x, self.max_p.x)
+        f32 cy = clamp_f32(s.center.y, self.min_p.y, self.max_p.y)
+        f32 cz = clamp_f32(s.center.z, self.min_p.z, self.max_p.z)
+        Vec3 closest = Vec3(x: cx, y: cy, z: cz)
+        return closest.distance_sq(s.center) <= s.radius * s.radius
+
+impl Sphere:
+    pub fn Sphere new(Vec3 center, f32 radius):
+        return Sphere(center: center, radius: radius)
+
+    pub fn bool contains_point(self, Vec3 p):
+        return self.center.distance_sq(p) <= self.radius * self.radius
+
+    pub fn bool intersects_sphere(self, Sphere b):
+        f32 rsum = self.radius + b.radius
+        return self.center.distance_sq(b.center) <= rsum * rsum
+
+impl Plane:
+    pub fn Plane from_vec4_normalized(f32 a, f32 b, f32 c, f32 d):
+        Vec3 n = Vec3(x: a, y: b, z: c)
+        f32 len = n.length()
+        if(len < EPS_F32):
+            return Plane(normal: Vec3.unit_y(), d: 0.0f32)
+        f32 inv = 1.0f32 / len
+        return Plane(normal: n.scale(inv), d: d * inv)
+
+    pub fn f32 signed_distance(self, Vec3 p):
+        return self.normal.dot(p) + self.d
+
+impl Frustum:
+    // Extracts 6 inward-facing planes from a GL column-major view-projection matrix.
+    pub fn Frustum from_view_proj_gl(Mat4 vp):
+        f32 r0x = vp.m[0]
+        f32 r0y = vp.m[4]
+        f32 r0z = vp.m[8]
+        f32 r0w = vp.m[12]
+
+        f32 r1x = vp.m[1]
+        f32 r1y = vp.m[5]
+        f32 r1z = vp.m[9]
+        f32 r1w = vp.m[13]
+
+        f32 r2x = vp.m[2]
+        f32 r2y = vp.m[6]
+        f32 r2z = vp.m[10]
+        f32 r2w = vp.m[14]
+
+        f32 r3x = vp.m[3]
+        f32 r3y = vp.m[7]
+        f32 r3z = vp.m[11]
+        f32 r3w = vp.m[15]
+
+        return Frustum(planes: [
+            Plane.from_vec4_normalized(r3x + r0x, r3y + r0y, r3z + r0z, r3w + r0w),
+            Plane.from_vec4_normalized(r3x - r0x, r3y - r0y, r3z - r0z, r3w - r0w),
+            Plane.from_vec4_normalized(r3x + r1x, r3y + r1y, r3z + r1z, r3w + r1w),
+            Plane.from_vec4_normalized(r3x - r1x, r3y - r1y, r3z - r1z, r3w - r1w),
+            Plane.from_vec4_normalized(r3x + r2x, r3y + r2y, r3z + r2z, r3w + r2w),
+            Plane.from_vec4_normalized(r3x - r2x, r3y - r2y, r3z - r2z, r3w - r2w)
+        ])
+
+    pub fn bool intersects_sphere(self, Sphere s):
+        i32 i = 0
+        while(i < 6):
+            if(self.planes[i].signed_distance(s.center) < -s.radius):
+                return false
+            i += 1
+        return true
+
+    pub fn bool intersects_aabb(self, Aabb box):
+        i32 i = 0
+        while(i < 6):
+            Plane p = self.planes[i]
+            f32 px = box.min_p.x
+            if(p.normal.x >= 0.0f32):
+                px = box.max_p.x
+            f32 py = box.min_p.y
+            if(p.normal.y >= 0.0f32):
+                py = box.max_p.y
+            f32 pz = box.min_p.z
+            if(p.normal.z >= 0.0f32):
+                pz = box.max_p.z
+            if(p.signed_distance(Vec3(x: px, y: py, z: pz)) < 0.0f32):
+                return false
+            i += 1
+        return true

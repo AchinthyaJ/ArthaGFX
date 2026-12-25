@@ -1,0 +1,112 @@
+// Tier 2 ABI verification (Artha side) for Phase 1 & Phase 2 #[repr(C)] structs.
+
+import artha.gfx.platform.glfw_ffi
+import artha.gfx.backend.gl.gl_ffi
+import artha.gfx.core.handles
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.math.quat
+import artha.gfx.render.mesh
+
+#[no_mangle]
+pub fn usize artha_sizeof_raw_event():
+    return size_of::[RawEvent]()
+
+#[no_mangle]
+pub fn usize artha_alignof_raw_event():
+    return align_of::[RawEvent]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_window_info():
+    return size_of::[RawWindowInfo]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_gl_info():
+    return size_of::[GlInfo]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_gl_caps():
+    return size_of::[GlCapsRaw]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_debug_msg():
+    return size_of::[GlDebugMsg]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_buffer_handle():
+    return size_of::[BufferHandle]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_vec2():
+    return size_of::[Vec2]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_vec3():
+    return size_of::[Vec3]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_vec4():
+    return size_of::[Vec4]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_mat3():
+    return size_of::[Mat3]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_mat4():
+    return size_of::[Mat4]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_quat():
+    return size_of::[Quat]()
+
+#[no_mangle]
+pub fn usize artha_sizeof_vertex_p3n3u2():
+    return size_of::[VertexP3N3U2]()
+
+#[no_mangle]
+pub fn RawEvent artha_roundtrip_event(RawEvent ev):
+    return RawEvent(
+        window_id: ev.window_id + 1u32,
+        kind: ev.kind + 2u32,
+        i0: ev.i0 + 10,
+        i1: ev.i1 + 20,
+        i2: ev.i2 + 30,
+        i3: ev.i3 + 40,
+        d0: ev.d0 + 1.5,
+        d1: ev.d1 + 2.5
+    )
+
+#[no_mangle]
+pub fn RawWindowInfo artha_roundtrip_win_info(RawWindowInfo info):
+    return RawWindowInfo(
+        window_id: info.window_id + 3u32,
+        ctx_gen: info.ctx_gen + 5u32,
+        ok: info.ok
+    )
+
+#[no_mangle]
+pub fn GlInfo artha_roundtrip_gl_info(GlInfo info):
+    return GlInfo(
+        major: info.major,
+        minor: info.minor + 1,
+        has_khr_debug: info.has_khr_debug,
+        has_timer_query: info.has_timer_query
+    )
+
+#[no_mangle]
+pub fn i32 artha_check_shim_defaults():
+    unsafe:
+        if(agfx_glfw_is_initialized() != 0):
+            return 1
+        if(agfx_win_live_count() != 0):
+            return 2
+        if(agfx_win_is_alive(0u32, 0u32) != 0):
+            return 3
+        if(agfx_win_is_alive(99u32, 1u32) != 0):
+            return 4
+        u8 d1 = agfx_next_device_id()
+        u8 d2 = agfx_next_device_id()
+        if(d1 != 1u8 or d2 != 2u8):
+            return 5
+    return 0

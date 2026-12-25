@@ -1,0 +1,188 @@
+// Right-handed f32 vector types: Vec2, Vec3, Vec4 (all Copy, #[repr(C)]).
+
+import artha.gfx.math.libm
+
+#[repr(C)]
+pub struct Vec2:
+    pub f32 x
+    pub f32 y
+
+#[repr(C)]
+pub struct Vec3:
+    pub f32 x
+    pub f32 y
+    pub f32 z
+
+#[repr(C)]
+pub struct Vec4:
+    pub f32 x
+    pub f32 y
+    pub f32 z
+    pub f32 w
+
+impl Vec2:
+    pub fn Vec2 new(f32 x, f32 y):
+        return Vec2(x: x, y: y)
+
+    pub fn Vec2 zero():
+        return Vec2(x: 0.0f32, y: 0.0f32)
+
+    pub fn Vec2 one():
+        return Vec2(x: 1.0f32, y: 1.0f32)
+
+    pub fn Vec2 add(self, Vec2 b):
+        return Vec2(x: self.x + b.x, y: self.y + b.y)
+
+    pub fn Vec2 sub(self, Vec2 b):
+        return Vec2(x: self.x - b.x, y: self.y - b.y)
+
+    pub fn Vec2 mul(self, Vec2 b):
+        return Vec2(x: self.x * b.x, y: self.y * b.y)
+
+    pub fn Vec2 scale(self, f32 s):
+        return Vec2(x: self.x * s, y: self.y * s)
+
+    pub fn f32 dot(self, Vec2 b):
+        return self.x * b.x + self.y * b.y
+
+    pub fn f32 length_sq(self):
+        return self.dot(self)
+
+    pub fn f32 length(self):
+        return sqrt_f32(self.length_sq())
+
+    pub fn Vec2 normalize_or_zero(self):
+        f32 lsq = self.length_sq()
+        if(lsq < EPS_LEN_SQ_F32):
+            return Vec2.zero()
+        f32 inv = 1.0f32 / sqrt_f32(lsq)
+        return self.scale(inv)
+
+    pub fn Vec2 lerp(self, Vec2 b, f32 t):
+        return Vec2(x: lerp_f32(self.x, b.x, t), y: lerp_f32(self.y, b.y, t))
+
+    pub fn bool approx_eq(self, Vec2 b, f32 eps):
+        return approx_eq_f32(self.x, b.x, eps) and approx_eq_f32(self.y, b.y, eps)
+
+impl Vec3:
+    pub fn Vec3 new(f32 x, f32 y, f32 z):
+        return Vec3(x: x, y: y, z: z)
+
+    pub fn Vec3 zero():
+        return Vec3(x: 0.0f32, y: 0.0f32, z: 0.0f32)
+
+    pub fn Vec3 one():
+        return Vec3(x: 1.0f32, y: 1.0f32, z: 1.0f32)
+
+    pub fn Vec3 unit_x():
+        return Vec3(x: 1.0f32, y: 0.0f32, z: 0.0f32)
+
+    pub fn Vec3 unit_y():
+        return Vec3(x: 0.0f32, y: 1.0f32, z: 0.0f32)
+
+    pub fn Vec3 unit_z():
+        return Vec3(x: 0.0f32, y: 0.0f32, z: 1.0f32)
+
+    pub fn Vec3 add(self, Vec3 b):
+        return Vec3(x: self.x + b.x, y: self.y + b.y, z: self.z + b.z)
+
+    pub fn Vec3 sub(self, Vec3 b):
+        return Vec3(x: self.x - b.x, y: self.y - b.y, z: self.z - b.z)
+
+    pub fn Vec3 mul(self, Vec3 b):
+        return Vec3(x: self.x * b.x, y: self.y * b.y, z: self.z * b.z)
+
+    pub fn Vec3 scale(self, f32 s):
+        return Vec3(x: self.x * s, y: self.y * s, z: self.z * s)
+
+    pub fn Vec3 neg(self):
+        return Vec3(x: -self.x, y: -self.y, z: -self.z)
+
+    pub fn f32 dot(self, Vec3 b):
+        return self.x * b.x + self.y * b.y + self.z * b.z
+
+    pub fn Vec3 cross(self, Vec3 b):
+        return Vec3(
+            x: self.y * b.z - self.z * b.y,
+            y: self.z * b.x - self.x * b.z,
+            z: self.x * b.y - self.y * b.x
+        )
+
+    pub fn f32 length_sq(self):
+        return self.dot(self)
+
+    pub fn f32 length(self):
+        return sqrt_f32(self.length_sq())
+
+    pub fn f32 distance_sq(self, Vec3 b):
+        return self.sub(b).length_sq()
+
+    pub fn f32 distance(self, Vec3 b):
+        return self.sub(b).length()
+
+    pub fn Vec3 normalize_or_zero(self):
+        f32 lsq = self.length_sq()
+        if(lsq < EPS_LEN_SQ_F32):
+            return Vec3.zero()
+        f32 inv = 1.0f32 / sqrt_f32(lsq)
+        return self.scale(inv)
+
+    pub fn Vec3 lerp(self, Vec3 b, f32 t):
+        return Vec3(
+            x: lerp_f32(self.x, b.x, t),
+            y: lerp_f32(self.y, b.y, t),
+            z: lerp_f32(self.z, b.z, t)
+        )
+
+    pub fn Vec3 reflect(self, Vec3 normal):
+        f32 k = 2.0f32 * self.dot(normal)
+        return self.sub(normal.scale(k))
+
+    pub fn Vec3 min_elem(self, Vec3 b):
+        return Vec3(x: min_f32(self.x, b.x), y: min_f32(self.y, b.y), z: min_f32(self.z, b.z))
+
+    pub fn Vec3 max_elem(self, Vec3 b):
+        return Vec3(x: max_f32(self.x, b.x), y: max_f32(self.y, b.y), z: max_f32(self.z, b.z))
+
+    pub fn bool approx_eq(self, Vec3 b, f32 eps):
+        return approx_eq_f32(self.x, b.x, eps) and approx_eq_f32(self.y, b.y, eps) and approx_eq_f32(self.z, b.z, eps)
+
+impl Vec4:
+    pub fn Vec4 new(f32 x, f32 y, f32 z, f32 w):
+        return Vec4(x: x, y: y, z: z, w: w)
+
+    pub fn Vec4 zero():
+        return Vec4(x: 0.0f32, y: 0.0f32, z: 0.0f32, w: 0.0f32)
+
+    pub fn Vec4 from_vec3(Vec3 v, f32 w):
+        return Vec4(x: v.x, y: v.y, z: v.z, w: w)
+
+    pub fn Vec3 xyz(self):
+        return Vec3(x: self.x, y: self.y, z: self.z)
+
+    pub fn Vec4 add(self, Vec4 b):
+        return Vec4(x: self.x + b.x, y: self.y + b.y, z: self.z + b.z, w: self.w + b.w)
+
+    pub fn Vec4 sub(self, Vec4 b):
+        return Vec4(x: self.x - b.x, y: self.y - b.y, z: self.z - b.z, w: self.w - b.w)
+
+    pub fn Vec4 scale(self, f32 s):
+        return Vec4(x: self.x * s, y: self.y * s, z: self.z * s, w: self.w * s)
+
+    pub fn f32 dot(self, Vec4 b):
+        return self.x * b.x + self.y * b.y + self.z * b.z + self.w * b.w
+
+    pub fn f32 length_sq(self):
+        return self.dot(self)
+
+    pub fn f32 length(self):
+        return sqrt_f32(self.length_sq())
+
+    pub fn Vec4 normalize_or_zero(self):
+        f32 lsq = self.length_sq()
+        if(lsq < EPS_LEN_SQ_F32):
+            return Vec4.zero()
+        return self.scale(1.0f32 / sqrt_f32(lsq))
+
+    pub fn bool approx_eq(self, Vec4 b, f32 eps):
+        return approx_eq_f32(self.x, b.x, eps) and approx_eq_f32(self.y, b.y, eps) and approx_eq_f32(self.z, b.z, eps) and approx_eq_f32(self.w, b.w, eps)

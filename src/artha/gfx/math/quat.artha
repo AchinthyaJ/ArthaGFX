@@ -1,0 +1,111 @@
+// Unit quaternion (x, y, z, w) with identity (0, 0, 0, 1).
+
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+
+#[repr(C)]
+pub struct Quat:
+    pub f32 x
+    pub f32 y
+    pub f32 z
+    pub f32 w
+
+impl Quat:
+    pub fn Quat identity():
+        return Quat(x: 0.0f32, y: 0.0f32, z: 0.0f32, w: 1.0f32)
+
+    pub fn Quat from_axis_angle(Vec3 axis, f32 rad):
+        Vec3 a = axis.normalize_or_zero()
+        f32 half = rad * 0.5f32
+        f32 s = sin_f32(half)
+        return Quat(x: a.x * s, y: a.y * s, z: a.z * s, w: cos_f32(half))
+
+    pub fn Quat from_euler_yxz(f32 yaw, f32 pitch, f32 roll):
+        Quat qy = Quat.from_axis_angle(Vec3.unit_y(), yaw)
+        Quat qx = Quat.from_axis_angle(Vec3.unit_x(), pitch)
+        Quat qz = Quat.from_axis_angle(Vec3.unit_z(), roll)
+        return qy.mul(qx).mul(qz).normalize()
+
+    pub fn f32 dot(self, Quat b):
+        return self.x * b.x + self.y * b.y + self.z * b.z + self.w * b.w
+
+    pub fn Quat normalize(self):
+        f32 lsq = self.dot(self)
+        if(lsq < EPS_LEN_SQ_F32):
+            return Quat.identity()
+        f32 inv = 1.0f32 / sqrt_f32(lsq)
+        return Quat(x: self.x * inv, y: self.y * inv, z: self.z * inv, w: self.w * inv)
+
+    pub fn Quat conjugate(self):
+        return Quat(x: -self.x, y: -self.y, z: -self.z, w: self.w)
+
+    pub fn Quat mul(self, Quat b):
+        return Quat(
+            x: self.w * b.x + self.x * b.w + self.y * b.z - self.z * b.y,
+            y: self.w * b.y - self.x * b.z + self.y * b.w + self.z * b.x,
+            z: self.w * b.z + self.x * b.y - self.y * b.x + self.z * b.w,
+            w: self.w * b.w - self.x * b.x - self.y * b.y - self.z * b.z
+        )
+
+    pub fn Vec3 rotate_vec3(self, Vec3 v):
+        Vec3 qv = Vec3(x: self.x, y: self.y, z: self.z)
+        Vec3 t = qv.cross(v).scale(2.0f32)
+        return v.add(t.scale(self.w)).add(qv.cross(t))
+
+    pub fn Quat nlerp(self, Quat b_in, f32 t):
+        Quat b = b_in
+        if(self.dot(b) < 0.0f32):
+            b = Quat(x: -b.x, y: -b.y, z: -b.z, w: -b.w)
+        return Quat(
+            x: lerp_f32(self.x, b.x, t),
+            y: lerp_f32(self.y, b.y, t),
+            z: lerp_f32(self.z, b.z, t),
+            w: lerp_f32(self.w, b.w, t)
+        ).normalize()
+
+    pub fn Quat slerp(self, Quat b_in, f32 t):
+        Quat b = b_in
+        f32 d = self.dot(b)
+        if(d < 0.0f32):
+            d = -d
+            b = Quat(x: -b.x, y: -b.y, z: -b.z, w: -b.w)
+        if(d > 0.9995f32):
+            return self.nlerp(b, t)
+        f32 theta = acos_f32(clamp_f32(d, -1.0f32, 1.0f32))
+        f32 sin_t = sin_f32(theta)
+        f32 w0 = sin_f32((1.0f32 - t) * theta) / sin_t
+        f32 w1 = sin_f32(t * theta) / sin_t
+        return Quat(
+            x: self.x * w0 + b.x * w1,
+            y: self.y * w0 + b.y * w1,
+            z: self.z * w0 + b.z * w1,
+            w: self.w * w0 + b.w * w1
+        ).normalize()
+
+    pub fn Mat4 to_mat4(self):
+        Quat q = self.normalize()
+        f32 xx = q.x * q.x
+        f32 yy = q.y * q.y
+        f32 zz = q.z * q.z
+        f32 xy = q.x * q.y
+        f32 xz = q.x * q.z
+        f32 yz = q.y * q.z
+        f32 wx = q.w * q.x
+        f32 wy = q.w * q.y
+        f32 wz = q.w * q.z
+        return Mat4(m: [
+            1.0f32 - 2.0f32 * (yy + zz), 2.0f32 * (xy + wz),          2.0f32 * (xz - wy),          0.0f32,
+            2.0f32 * (xy - wz),          1.0f32 - 2.0f32 * (xx + zz), 2.0f32 * (yz + wx),          0.0f32,
+            2.0f32 * (xz + wy),          2.0f32 * (yz - wx),          1.0f32 - 2.0f32 * (xx + yy), 0.0f32,
+            0.0f32,                      0.0f32,                      0.0f32,                      1.0f32
+        ])
+
+    pub fn Mat3 to_mat3(self):
+        return self.to_mat4().upper_left_mat3()
+
+pub fn Mat4 mat4_from_trs(Vec3 t, Quat r, Vec3 s):
+    Mat4 rot = r.to_mat4()
+    Mat4 scl = Mat4.scale(s)
+    Mat4 trn = Mat4.translation(t)
+    return trn.mul(rot).mul(scl)

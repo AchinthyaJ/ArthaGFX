@@ -1,0 +1,266 @@
+// Independent platform & windowing module (GLFW 3.5+, Wayland / X11).
+// Contains zero OpenGL or Vulkan rendering concepts.
+
+import artha.gfx.error
+import artha.gfx.platform.key
+import artha.gfx.platform.glfw_ffi
+
+#[repr(C)]
+pub struct Extent2u:
+    pub u32 width
+    pub u32 height
+
+#[repr(C)]
+pub struct Vec2f:
+    pub f32 x
+    pub f32 y
+
+pub struct WindowDesc:
+    pub i32 width
+    pub i32 height
+    pub str title
+    pub bool resizable
+    pub bool vsync
+    pub bool fullscreen
+    pub i32 gl_major
+    pub i32 gl_minor
+    pub bool debug_context
+    pub i32 platform_hint
+
+impl WindowDesc:
+    pub fn WindowDesc create(i32 width, i32 height, str title):
+        return WindowDesc(
+            width: width,
+            height: height,
+            title: title,
+            resizable: true,
+            vsync: true,
+            fullscreen: false,
+            gl_major: 3,
+            gl_minor: 3,
+            debug_context: false,
+            platform_hint: PLATFORM_ANY
+        )
+
+// Single-owner native window + context handle metadata.
+// Non-Copy because it implements `fn drop(inout self)`.
+pub struct Window:
+    pub u32 window_id
+    pub u32 ctx_gen
+
+pub struct WindowOpenResult:
+    pub bool ok
+    pub u32 window_id
+    pub u32 ctx_gen
+    pub GfxError error
+
+impl WindowOpenResult:
+    pub fn Window take_window(inout self):
+        u32 wid = self.window_id
+        u32 gen = self.ctx_gen
+        self.window_id = 0u32
+        self.ctx_gen = 0u32
+        self.ok = false
+        return Window(window_id: wid, ctx_gen: gen)
+
+// Copyable checked NUL-terminated buffer helper for runtime `str` -> `*const u8`.
+// `str` in arthac 0.2.0 is a 24-byte refcounted handle and is NOT NUL-terminated.
+fn *mut u8 to_cstr_checked(str text):
+    Slice[u8] s = text.as_slice()
+    unsafe:
+        *mut u8 buf = malloc(s.length + 1usize)
+        if(buf.is_null()):
+            return 0 as *mut u8
+        usize i = 0usize
+        while(i < s.length):
+            u8 b = s[i]
+            if(b == 0u8):
+                free(buf)
+                return 0 as *mut u8
+            *(buf.add(i)) = b
+            i += 1usize
+        *(buf.add(s.length)) = 0u8
+        return buf
+
+pub fn print_last_platform_error():
+    u8[512] buf = [0u8; 512]
+    unsafe:
+        u32 n = agfx_last_error(buf.as_mut_ptr(), 512u32)
+        if(n > 0u32):
+            output("platform error detail available (see stderr)")
+
+impl Window:
+    pub fn Window empty():
+        return Window(window_id: 0u32, ctx_gen: 0u32)
+
+    pub fn WindowOpenResult open(WindowDesc desc):
+        if(desc.width <= 0 or desc.height <= 0):
+            return WindowOpenResult(
+                ok: false,
+                window_id: 0u32,
+                ctx_gen: 0u32,
+                error: GfxError.make(GfxErrorCode.InvalidArgument)
+            )
+        unsafe:
+            *mut u8 ctitle = to_cstr_checked(desc.title)
+            if(ctitle.is_null()):
+                return WindowOpenResult(
+                    ok: false,
+                    window_id: 0u32,
+                    ctx_gen: 0u32,
+                    error: GfxError.make(GfxErrorCode.InvalidArgument)
+                )
+            i32 resz = 0
+            if(desc.resizable):
+                resz = 1
+            i32 vs = 0
+            if(desc.vsync):
+                vs = 1
+            i32 fs = 0
+            if(desc.fullscreen):
+                fs = 1
+            i32 dbg = 0
+            if(desc.debug_context):
+                dbg = 1
+            RawWindowInfo info = agfx_win_open(
+                desc.width,
+                desc.height,
+                ctitle as *const u8,
+                resz,
+                vs,
+                fs,
+                desc.gl_major,
+                desc.gl_minor,
+                dbg,
+                desc.platform_hint
+            )
+            free(ctitle)
+            if(info.ok == 0):
+                return WindowOpenResult(
+                    ok: false,
+                    window_id: 0u32,
+                    ctx_gen: 0u32,
+                    error: GfxError.make(GfxErrorCode.WindowCreateFailed)
+                )
+            return WindowOpenResult(
+                ok: true,
+                window_id: info.window_id,
+                ctx_gen: info.ctx_gen,
+                error: GfxError.none()
+            )
+
+    pub fn bool is_alive(self):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_is_alive(self.window_id, self.ctx_gen) != 0
+
+    pub fn bool is_owner_thread(self):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_is_owner_thread(self.window_id, self.ctx_gen) != 0
+
+    pub fn bool is_open(self):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_is_open(self.window_id, self.ctx_gen) != 0
+
+    pub fn request_close(inout self):
+        if(self.window_id == 0u32):
+            return
+        unsafe:
+            agfx_win_request_close(self.window_id, self.ctx_gen)
+
+    pub fn poll_events(inout self):
+        unsafe:
+            agfx_win_poll_events()
+
+    pub fn bool pop_event(inout self, inout RawEvent out_ev):
+        unsafe:
+            return agfx_win_pop_event(addr_of_mut(out_ev)) != 0
+
+    pub fn Extent2u framebuffer_size(self):
+        i32 w = 0
+        i32 h = 0
+        unsafe:
+            agfx_win_get_framebuffer_size(self.window_id, self.ctx_gen, addr_of_mut(w), addr_of_mut(h))
+        if(w < 0):
+            w = 0
+        if(h < 0):
+            h = 0
+        return Extent2u(width: w as u32, height: h as u32)
+
+    pub fn Extent2u window_size(self):
+        i32 w = 0
+        i32 h = 0
+        unsafe:
+            agfx_win_get_window_size(self.window_id, self.ctx_gen, addr_of_mut(w), addr_of_mut(h))
+        if(w < 0):
+            w = 0
+        if(h < 0):
+            h = 0
+        return Extent2u(width: w as u32, height: h as u32)
+
+    pub fn Vec2f content_scale(self):
+        f32 sx = 1.0f32
+        f32 sy = 1.0f32
+        unsafe:
+            agfx_win_get_content_scale(self.window_id, self.ctx_gen, addr_of_mut(sx), addr_of_mut(sy))
+        return Vec2f(x: sx, y: sy)
+
+    pub fn bool make_current(inout self):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_make_current(self.window_id, self.ctx_gen) != 0
+
+    pub fn swap_buffers(inout self):
+        if(self.window_id == 0u32):
+            return
+        unsafe:
+            agfx_win_swap_buffers(self.window_id, self.ctx_gen)
+
+    pub fn set_vsync(inout self, bool enabled):
+        i32 flag = 0
+        if(enabled):
+            flag = 1
+        unsafe:
+            agfx_win_set_vsync(self.window_id, self.ctx_gen, flag)
+
+    pub fn set_title(inout self, str title):
+        if(self.window_id == 0u32):
+            return
+        unsafe:
+            *mut u8 ctitle = to_cstr_checked(title)
+            if(ctitle.is_null()):
+                return
+            agfx_win_set_title(self.window_id, self.ctx_gen, ctitle as *const u8)
+            free(ctitle)
+
+    pub fn set_cursor_mode(inout self, i32 mode):
+        unsafe:
+            agfx_win_set_cursor_mode(self.window_id, self.ctx_gen, mode)
+
+    pub fn bool key_down(self, i32 key):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_get_key(self.window_id, self.ctx_gen, key) != 0
+
+    pub fn bool mouse_button_down(self, i32 button):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_get_mouse_button(self.window_id, self.ctx_gen, button) != 0
+
+    pub fn close(inout self):
+        if(self.window_id != 0u32):
+            unsafe:
+                agfx_win_close(self.window_id, self.ctx_gen)
+            self.window_id = 0u32
+            self.ctx_gen = 0u32
+
+    fn drop(inout self):
+        self.close()

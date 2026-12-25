@@ -1,0 +1,10 @@
+// High-level offscreen RenderTarget grouping framebuffer + attachment handles.
+
+import artha.gfx.core.handles
+
+pub struct RenderTarget:
+    pub FramebufferHandle framebuffer
+    pub TextureHandle color_tex
+    pub TextureHandle depth_tex
+    pub i32 width
+    pub i32 height

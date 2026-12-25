@@ -1,0 +1,8 @@
+// Standalone f32 mathematics module for ArthaGFX (zero GPU/platform dependencies).
+
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.math.quat
+import artha.gfx.math.bounds
+import artha.gfx.math.camera

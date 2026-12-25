@@ -1,0 +1,264 @@
+// Shadowed OpenGL state cache (pure Artha, zero heap allocation).
+// Filters redundant state binds before crossing the C shim boundary.
+
+import artha.gfx.core.types
+import artha.gfx.core.caps
+import artha.gfx.backend.gl.gl_ffi
+
+pub const i32 MAX_TEX_UNITS = 16
+pub const i32 MAX_UBO_SLOTS = 8
+pub const u32 SENTINEL_U32 = 0xFFFFFFFFu32
+
+pub struct GlState:
+    pub u32 bound_program
+    pub u32 bound_vao
+    pub u32 bound_fbo
+    pub u32 bound_array_buf
+    pub u32 bound_element_buf
+    pub u32[8] bound_ubo
+    pub u32 active_tex_unit
+    pub u32[16] bound_tex
+    pub u32[16] bound_sampler
+    pub i32 vp_x
+    pub i32 vp_y
+    pub i32 vp_w
+    pub i32 vp_h
+    pub i32 depth_test
+    pub i32 depth_write
+    pub u32 depth_func
+    pub i32 cull_enabled
+    pub u32 cull_mode
+    pub i32 blend_enabled
+    pub i32 clear_color_valid
+    pub Color clear_color
+    pub i32 clear_depth_valid
+    pub f64 clear_depth
+
+impl GlState:
+    pub fn GlState unknown():
+        return GlState(
+            bound_program: SENTINEL_U32,
+            bound_vao: SENTINEL_U32,
+            bound_fbo: SENTINEL_U32,
+            bound_array_buf: SENTINEL_U32,
+            bound_element_buf: SENTINEL_U32,
+            bound_ubo: [SENTINEL_U32; 8],
+            active_tex_unit: SENTINEL_U32,
+            bound_tex: [SENTINEL_U32; 16],
+            bound_sampler: [SENTINEL_U32; 16],
+            vp_x: -1,
+            vp_y: -1,
+            vp_w: -1,
+            vp_h: -1,
+            depth_test: -1,
+            depth_write: -1,
+            depth_func: SENTINEL_U32,
+            cull_enabled: -1,
+            cull_mode: SENTINEL_U32,
+            blend_enabled: -1,
+            clear_color_valid: 0,
+            clear_color: Color.black(),
+            clear_depth_valid: 0,
+            clear_depth: 1.0
+        )
+
+    pub fn invalidate(inout self):
+        self.bound_program = SENTINEL_U32
+        self.bound_vao = SENTINEL_U32
+        self.bound_fbo = SENTINEL_U32
+        self.bound_array_buf = SENTINEL_U32
+        self.bound_element_buf = SENTINEL_U32
+        i32 i = 0
+        while(i < MAX_UBO_SLOTS):
+            self.bound_ubo[i] = SENTINEL_U32
+            i += 1
+        self.active_tex_unit = SENTINEL_U32
+        i32 t = 0
+        while(t < MAX_TEX_UNITS):
+            self.bound_tex[t] = SENTINEL_U32
+            self.bound_sampler[t] = SENTINEL_U32
+            t += 1
+        self.vp_w = -1
+        self.vp_h = -1
+        self.depth_test = -1
+        self.depth_write = -1
+        self.depth_func = SENTINEL_U32
+        self.cull_enabled = -1
+        self.cull_mode = SENTINEL_U32
+        self.blend_enabled = -1
+        self.clear_color_valid = 0
+        self.clear_depth_valid = 0
+
+    pub fn use_program(inout self, u32 prog, inout FrameStats stats):
+        if(self.bound_program != prog):
+            unsafe:
+                agfx_gl_use_program(prog)
+            self.bound_program = prog
+            stats.state_changes_program += 1u64
+
+    pub fn bind_vao(inout self, u32 vao, inout FrameStats stats):
+        if(self.bound_vao != vao):
+            unsafe:
+                agfx_gl_bind_vertex_array(vao)
+            self.bound_vao = vao
+            // GL_ELEMENT_ARRAY_BUFFER is per-VAO state in OpenGL Core Profile!
+            self.bound_element_buf = SENTINEL_U32
+            stats.state_changes_vao += 1u64
+
+    pub fn bind_fbo(inout self, u32 fbo, inout FrameStats stats):
+        if(self.bound_fbo != fbo):
+            unsafe:
+                agfx_gl_bind_framebuffer(GL_FRAMEBUFFER, fbo)
+            self.bound_fbo = fbo
+            stats.state_changes_fbo += 1u64
+
+    pub fn bind_array_buffer(inout self, u32 buf):
+        if(self.bound_array_buf != buf):
+            unsafe:
+                agfx_gl_bind_buffer(GL_ARRAY_BUFFER, buf)
+            self.bound_array_buf = buf
+
+    pub fn bind_element_buffer(inout self, u32 buf):
+        if(self.bound_element_buf != buf):
+            unsafe:
+                agfx_gl_bind_buffer(GL_ELEMENT_ARRAY_BUFFER, buf)
+            self.bound_element_buf = buf
+
+    pub fn set_viewport(inout self, i32 x, i32 y, i32 w, i32 h):
+        if(self.vp_x != x or self.vp_y != y or self.vp_w != w or self.vp_h != h):
+            unsafe:
+                agfx_gl_viewport(x, y, w, h)
+            self.vp_x = x
+            self.vp_y = y
+            self.vp_w = w
+            self.vp_h = h
+
+    pub fn set_depth_test(inout self, bool enabled):
+        i32 v = 0
+        if(enabled):
+            v = 1
+        if(self.depth_test != v):
+            unsafe:
+                if(enabled):
+                    agfx_gl_enable(GL_DEPTH_TEST)
+                else:
+                    agfx_gl_disable(GL_DEPTH_TEST)
+            self.depth_test = v
+
+    pub fn set_depth_write(inout self, bool enabled):
+        i32 v = 0
+        if(enabled):
+            v = 1
+        if(self.depth_write != v):
+            unsafe:
+                agfx_gl_depth_mask(v as u8)
+            self.depth_write = v
+
+    pub fn set_depth_func(inout self, u32 func):
+        if(self.depth_func != func):
+            unsafe:
+                agfx_gl_depth_func(func)
+            self.depth_func = func
+
+    pub fn set_cull(inout self, bool enabled, u32 face):
+        i32 v = 0
+        if(enabled):
+            v = 1
+        if(self.cull_enabled != v):
+            unsafe:
+                if(enabled):
+                    agfx_gl_enable(GL_CULL_FACE)
+                else:
+                    agfx_gl_disable(GL_CULL_FACE)
+            self.cull_enabled = v
+        if(enabled and self.cull_mode != face):
+            unsafe:
+                agfx_gl_cull_face(face)
+                agfx_gl_front_face(GL_CCW)
+            self.cull_mode = face
+
+    pub fn set_blend_alpha(inout self, bool enabled):
+        i32 v = 0
+        if(enabled):
+            v = 1
+        if(self.blend_enabled != v):
+            unsafe:
+                if(enabled):
+                    agfx_gl_enable(GL_BLEND)
+                    agfx_gl_blend_func_separate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+                else:
+                    agfx_gl_disable(GL_BLEND)
+            self.blend_enabled = v
+
+    pub fn bind_texture_2d(inout self, u32 unit, u32 tex_id, u32 sampler_id, inout FrameStats stats):
+        if((unit as i32) >= MAX_TEX_UNITS):
+            return
+        i32 ui = unit as i32
+        bool changed = false
+        if(self.bound_tex[ui] != tex_id):
+            if(self.active_tex_unit != unit):
+                unsafe:
+                    agfx_gl_active_texture(GL_TEXTURE0 + unit)
+                self.active_tex_unit = unit
+            unsafe:
+                agfx_gl_bind_texture(GL_TEXTURE_2D, tex_id)
+            self.bound_tex[ui] = tex_id
+            changed = true
+        if(self.bound_sampler[ui] != sampler_id):
+            unsafe:
+                agfx_gl_bind_sampler(unit, sampler_id)
+            self.bound_sampler[ui] = sampler_id
+            changed = true
+        if(changed):
+            stats.state_changes_texture += 1u64
+
+    pub fn set_clear_color(inout self, Color c):
+        if(self.clear_color_valid == 0 or self.clear_color.r != c.r or self.clear_color.g != c.g or self.clear_color.b != c.b or self.clear_color.a != c.a):
+            unsafe:
+                agfx_gl_clear_color(c.r, c.g, c.b, c.a)
+            self.clear_color = c
+            self.clear_color_valid = 1
+
+    pub fn set_clear_depth(inout self, f64 d):
+        if(self.clear_depth_valid == 0 or self.clear_depth != d):
+            unsafe:
+                agfx_gl_clear_depth(d)
+            self.clear_depth = d
+            self.clear_depth_valid = 1
+
+    pub fn forget_program(inout self, u32 prog):
+        if(self.bound_program == prog):
+            self.bound_program = SENTINEL_U32
+
+    pub fn forget_vao(inout self, u32 vao):
+        if(self.bound_vao == vao):
+            self.bound_vao = SENTINEL_U32
+
+    pub fn forget_fbo(inout self, u32 fbo):
+        if(self.bound_fbo == fbo):
+            self.bound_fbo = SENTINEL_U32
+
+    pub fn forget_buffer(inout self, u32 buf):
+        if(self.bound_array_buf == buf):
+            self.bound_array_buf = SENTINEL_U32
+        if(self.bound_element_buf == buf):
+            self.bound_element_buf = SENTINEL_U32
+        i32 i = 0
+        while(i < MAX_UBO_SLOTS):
+            if(self.bound_ubo[i] == buf):
+                self.bound_ubo[i] = SENTINEL_U32
+            i += 1
+
+    pub fn forget_texture(inout self, u32 tex):
+        i32 i = 0
+        while(i < MAX_TEX_UNITS):
+            if(self.bound_tex[i] == tex):
+                self.bound_tex[i] = SENTINEL_U32
+            i += 1
+
+    pub fn forget_sampler(inout self, u32 samp):
+        i32 i = 0
+        while(i < MAX_TEX_UNITS):
+            if(self.bound_sampler[i] == samp):
+                self.bound_sampler[i] = SENTINEL_U32
+            i += 1

@@ -1,0 +1,136 @@
+// Tier 1 pure unit tests for Phase 2: math (Vec/Mat/Quat/Camera/Bounds) & handles/retirement.
+
+import artha.core.option
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.math.quat
+import artha.gfx.math.bounds
+import artha.gfx.math.camera
+import artha.gfx.core.handles
+import artha.gfx.backend.gl.pools
+
+fn i32 test_math():
+    // Vector ops & zero normalization (no NaN)
+    Vec3 a = Vec3.new(1.0f32, 0.0f32, 0.0f32)
+    Vec3 b = Vec3.new(0.0f32, 1.0f32, 0.0f32)
+    if(!a.cross(b).approx_eq(Vec3.unit_z(), 0.0001f32)):
+        output("FAIL: cross product")
+        return 1
+    if(!Vec3.zero().normalize_or_zero().approx_eq(Vec3.zero(), 0.00001f32)):
+        output("FAIL: zero normalize")
+        return 2
+    Vec3 n = Vec3.new(3.0f32, 4.0f32, 0.0f32).normalize_or_zero()
+    if(!approx_eq_f32(n.length(), 1.0f32, 0.0001f32)):
+        output("FAIL: normalize length")
+        return 3
+
+    // Matrix TRS & inverse * M == I
+    Quat q = Quat.from_euler_yxz(0.7f32, -0.35f32, 0.2f32)
+    Mat4 trs = mat4_from_trs(Vec3.new(2.0f32, -3.0f32, 5.0f32), q, Vec3.new(2.0f32, 3.0f32, 0.5f32))
+    Option[Mat4] inv_opt = trs.inverse()
+    bool inv_ok = false
+    match(inv_opt):
+        case Option::[Mat4].Some(inv):
+            Mat4 prod = trs.mul(inv)
+            if(prod.approx_eq(Mat4.identity(), 0.001f32)):
+                inv_ok = true
+        case Option::[Mat4].None:
+            inv_ok = false
+    if(!inv_ok):
+        output("FAIL: mat4 inverse")
+        return 4
+
+    // Singular matrix must return None
+    bool sing_none = false
+    match(Mat4.zero().inverse()):
+        case Option::[Mat4].None:
+            sing_none = true
+        case Option::[Mat4].Some(_m):
+            sing_none = false
+    if(!sing_none):
+        output("FAIL: singular matrix did not return None")
+        return 5
+
+    // Quat <-> Mat4 rotation agreement
+    Vec3 v = Vec3.new(1.0f32, 2.0f32, -3.0f32)
+    Vec3 rq = q.rotate_vec3(v)
+    Vec3 rm = q.to_mat4().transform_dir(v)
+    if(!rq.approx_eq(rm, 0.001f32)):
+        output("FAIL: quat vs mat4 rotation mismatch")
+        return 6
+
+    // OpenGL projection maps near -> -1, far -> +1
+    Mat4 pgl = perspective_gl_rh(deg_to_rad(60.0f32), 16.0f32 / 9.0f32, 0.1f32, 100.0f32)
+    Vec4 gl_near = pgl.mul_vec4(Vec4.new(0.0f32, 0.0f32, -0.1f32, 1.0f32))
+    Vec4 gl_far = pgl.mul_vec4(Vec4.new(0.0f32, 0.0f32, -100.0f32, 1.0f32))
+    if(!approx_eq_f32(gl_near.z / gl_near.w, -1.0f32, 0.001f32)):
+        output("FAIL: GL perspective near NDC")
+        return 7
+    if(!approx_eq_f32(gl_far.z / gl_far.w, 1.0f32, 0.001f32)):
+        output("FAIL: GL perspective far NDC")
+        return 8
+
+    // Reserved Vulkan projection maps near -> 0, far -> +1
+    Mat4 pvk = perspective_vk_rh(deg_to_rad(60.0f32), 16.0f32 / 9.0f32, 0.1f32, 100.0f32)
+    Vec4 vk_near = pvk.mul_vec4(Vec4.new(0.0f32, 0.0f32, -0.1f32, 1.0f32))
+    Vec4 vk_far = pvk.mul_vec4(Vec4.new(0.0f32, 0.0f32, -100.0f32, 1.0f32))
+    if(!approx_eq_f32(vk_near.z / vk_near.w, 0.0f32, 0.001f32)):
+        output("FAIL: VK perspective near NDC")
+        return 9
+    if(!approx_eq_f32(vk_far.z / vk_far.w, 1.0f32, 0.001f32)):
+        output("FAIL: VK perspective far NDC")
+        return 10
+
+    // LookAt + Frustum tests
+    Mat4 view = look_at_rh(Vec3.new(0.0f32, 0.0f32, 5.0f32), Vec3.zero(), Vec3.unit_y())
+    Frustum fr = Frustum.from_view_proj_gl(pgl.mul(view))
+    Aabb inside = Aabb.new(Vec3.new(-0.5f32, -0.5f32, -0.5f32), Vec3.new(0.5f32, 0.5f32, 0.5f32))
+    Aabb behind = Aabb.new(Vec3.new(-0.5f32, -0.5f32, 10.0f32), Vec3.new(0.5f32, 0.5f32, 12.0f32))
+    if(!fr.intersects_aabb(inside)):
+        output("FAIL: frustum missed inside AABB")
+        return 11
+    if(fr.intersects_aabb(behind)):
+        output("FAIL: frustum falsely accepted behind AABB")
+        return 12
+
+    return 0
+
+fn i32 test_handles():
+    BufferHandle inv = BufferHandle.invalid()
+    if(inv.is_valid()):
+        output("FAIL: invalid handle reported valid")
+        return 1
+    if(pack_meta(0u8, 1u32) != 0u32 or pack_meta(1u8, 0u32) != 0u32):
+        output("FAIL: zero sentinel pack")
+        return 2
+    BufferHandle h = BufferHandle.from_parts(42u32, 7u8, 12345u32)
+    if(!h.is_valid() or h.slot != 42u32 or meta_device_id(h.meta) != 7u8 or meta_gen(h.meta) != 12345u32):
+        output("FAIL: handle roundtrip")
+        return 3
+    FramebufferHandle dfbo = FramebufferHandle.default_target()
+    if(!dfbo.is_default()):
+        output("FAIL: default FBO sentinel")
+        return 4
+
+    // Generation increment & overflow retirement (never wraps!)
+    bool retired = false
+    u32 g1 = next_gen_or_retire(1u32, retired)
+    if(retired or g1 != 2u32):
+        output("FAIL: normal gen increment")
+        return 5
+    u32 gmax = next_gen_or_retire(MAX_HANDLE_GEN, retired)
+    if(!retired or gmax != MAX_HANDLE_GEN):
+        output("FAIL: gen overflow did not retire slot")
+        return 6
+    return 0
+
+fn i32 main():
+    i32 mrc = test_math()
+    if(mrc != 0):
+        return mrc
+    i32 hrc = test_handles()
+    if(hrc != 0):
+        return 20 + hrc
+    output("PASS: Phase 2 unit tests (math + handles + retirement) succeeded")
+    return 0

@@ -1,0 +1,34 @@
+// Opt-in advanced OpenGL native escape hatch (API.md §8).
+// Callers issuing raw GL commands MUST call invalidate_state_cache afterwards.
+
+import artha.core.option
+import artha.gfx.error
+import artha.gfx.core.handles
+import artha.gfx.backend.gl
+
+pub fn Result[u32, GfxError] gl_buffer_id(GlDevice dev, BufferHandle h):
+    if(!dev.pools.valid_buffer(h)):
+        return Result::[u32, GfxError].Err(GfxError.make(GfxErrorCode.InvalidHandle))
+    return Result::[u32, GfxError].Ok(dev.pools.get_buffer(h.slot as i32).gl_id)
+
+pub fn Result[u32, GfxError] gl_texture_id(GlDevice dev, TextureHandle h):
+    if(!dev.pools.valid_texture(h)):
+        return Result::[u32, GfxError].Err(GfxError.make(GfxErrorCode.InvalidHandle))
+    return Result::[u32, GfxError].Ok(dev.pools.get_texture(h.slot as i32).gl_id)
+
+pub fn Result[u32, GfxError] gl_program_id(GlDevice dev, ShaderHandle h):
+    if(!dev.pools.valid_shader(h)):
+        return Result::[u32, GfxError].Err(GfxError.make(GfxErrorCode.InvalidHandle))
+    return Result::[u32, GfxError].Ok(dev.pools.get_shader(h.slot as i32).gl_id)
+
+pub fn Result[u32, GfxError] gl_framebuffer_id(GlDevice dev, FramebufferHandle h):
+    if(h.is_default()):
+        return Result::[u32, GfxError].Ok(0u32)
+    if(!dev.pools.valid_framebuffer(h)):
+        return Result::[u32, GfxError].Err(GfxError.make(GfxErrorCode.InvalidHandle))
+    return Result::[u32, GfxError].Ok(dev.pools.get_framebuffer(h.slot as i32).gl_id)
+
+pub fn invalidate_state_cache(inout GlDevice dev):
+    GlState st = dev.state
+    st.invalidate()
+    dev.state = st

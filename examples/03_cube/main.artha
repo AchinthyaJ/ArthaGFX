@@ -1,0 +1,152 @@
+// Phase 2 exit-gate example 03: Rotating indexed textured cube with depth testing,
+// right-handed perspective camera, procedural RGBA8 checkerboard, and clean teardown.
+
+import artha.core.option
+import artha.std.time
+import artha.gfx.error
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.math.quat
+import artha.gfx.platform.key
+import artha.gfx.platform
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.core.caps
+import artha.gfx.backend.gl.pools
+import artha.gfx.backend.gl
+import artha.gfx.render.camera
+import artha.gfx.render.mesh
+import artha.gfx.render.material
+import artha.gfx.render
+
+fn i32 main():
+    WindowDesc wdesc = WindowDesc.create(1280, 720, "ArthaGFX — Indexed Textured Cube (Phase 2)")
+    wdesc.debug_context = true
+    WindowOpenResult wres = Window.open(wdesc)
+    if(!wres.ok):
+        output("Window error: {wres.error.message()}")
+        return 1
+    Window win = wres.take_window()
+
+    GlDeviceCreateMeta dmeta = GlDevice.init_for_window(win, true)
+    if(!dmeta.ok):
+        output("GlDevice error: {dmeta.error.message()}")
+        win.close()
+        return 2
+    GlDevice dev = GlDevice.from_meta(dmeta)
+    BackendCaps caps = dev.caps
+    output("OpenGL {caps.major}.{caps.minor} Core | DSA={caps.has_dsa} buf_storage={caps.has_buffer_storage} aniso={caps.has_anisotropy}")
+
+    str vert_src = "#version 330 core\nlayout(location = 0) in vec3 aPos;\nlayout(location = 1) in vec3 aNormal;\nlayout(location = 2) in vec2 aUV;\nuniform mat4 uMVP;\nout vec3 vNormal;\nout vec2 vUV;\nvoid main() {{\n    vNormal = aNormal;\n    vUV = aUV;\n    gl_Position = uMVP * vec4(aPos, 1.0);\n}}\n"
+    str frag_src = "#version 330 core\nin vec3 vNormal;\nin vec2 vUV;\nuniform sampler2D uTex;\nuniform vec4 uTint;\nout vec4 FragColor;\nvoid main() {{\n    vec3 lightDir = normalize(vec3(0.4, 0.8, 0.6));\n    float diff = max(dot(normalize(vNormal), lightDir), 0.25);\n    vec3 texel = texture(uTex, vUV).rgb;\n    FragColor = vec4(texel * uTint.rgb * diff, uTint.a);\n}}\n"
+
+    ShaderHandle shader = ShaderHandle.invalid()
+    match(dev.create_shader(vert_src, frag_src)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            shader = h
+        case Result::[ShaderHandle, GfxError].Err(e):
+            output("Shader error: {e.message()}")
+            dev.close()
+            win.close()
+            return 3
+
+    PipelineHandle pipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc.standard_3d(shader, VertexLayout.p3n3u2()))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            pipe = h
+        case Result::[PipelineHandle, GfxError].Err(e):
+            output("Pipeline error: {e.message()}")
+            dev.close()
+            win.close()
+            return 4
+
+    VertexP3N3U2 z_v = VertexP3N3U2(pos: Vec3.zero(), normal: Vec3.unit_z(), uv: Vec2.zero())
+    VertexP3N3U2[24] verts = [z_v; 24]
+    fill_cube_vertices(verts)
+    u16[36] indices = [0u16; 36]
+    fill_cube_indices(indices)
+
+    BufferHandle vbo = BufferHandle.invalid()
+    BufferHandle ebo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 768usize), verts.as_ptr() as *const u8, 768usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                vbo = h
+            case Result::[BufferHandle, GfxError].Err(e):
+                output("VBO error: {e.message()}")
+                dev.close()
+                win.close()
+                return 5
+        match(dev.create_buffer_raw(BufferDesc.index(BufferUsage.Static, 72usize), indices.as_ptr() as *const u8, 72usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                ebo = h
+            case Result::[BufferHandle, GfxError].Err(e):
+                output("EBO error: {e.message()}")
+                dev.close()
+                win.close()
+                return 6
+
+    TextureHandle tex = TextureHandle.invalid()
+    SamplerHandle samp = SamplerHandle.invalid()
+    unsafe:
+        *mut u8 pixels = calloc(16384usize, 1usize)
+        if(pixels.is_null()):
+            output("Texture alloc error")
+            dev.close()
+            win.close()
+            return 7
+        fill_checkerboard_64x64_rgba8(pixels)
+        Result[TextureHandle, GfxError] tres = dev.create_texture_raw(TextureDesc.rgba8(64, 64, true), pixels as *const u8, 16384usize)
+        free(pixels)
+        match(tres):
+            case Result::[TextureHandle, GfxError].Ok(h):
+                tex = h
+            case Result::[TextureHandle, GfxError].Err(e):
+                output("Texture error: {e.message()}")
+                dev.close()
+                win.close()
+                return 7
+    match(dev.create_sampler(SamplerDesc.linear_repeat())):
+        case Result::[SamplerHandle, GfxError].Ok(h):
+            samp = h
+        case Result::[SamplerHandle, GfxError].Err(e):
+            output("Sampler error: {e.message()}")
+            dev.close()
+            win.close()
+            return 8
+
+    Mesh cube = Mesh(vbo: vbo, ebo: ebo, vertex_count: 24u32, index_count: 36u32, index_type: IndexType.U16)
+    Material mat = Material.new(
+        pipe,
+        shader,
+        tex,
+        samp,
+        Color.white(),
+        dev.get_uniform_location(shader, "uMVP"),
+        dev.get_uniform_location(shader, "uTint"),
+        dev.get_uniform_location(shader, "uTex")
+    )
+
+    Camera cam = Camera.perspective(Vec3.new(0.0f32, 0.8f32, 2.8f32), 55.0f32, 0.1f32, 100.0f32)
+    cam.pitch_rad = -0.25f32
+    u64 t0 = monotonic_ns()
+
+    while(win.is_open()):
+        win.poll_events()
+        if(win.key_down(KEY_ESCAPE)):
+            win.request_close()
+        Extent2u fb = win.framebuffer_size()
+        if(fb.width > 0u32 and fb.height > 0u32):
+            f32 dt_s = ((monotonic_ns() - t0) as f32) / 1000000000.0f32
+            f32 aspect = (fb.width as f32) / (fb.height as f32)
+            Quat rot = Quat.from_euler_yxz(dt_s * 0.9f32, dt_s * 0.55f32, 0.0f32)
+            Mat4 model = mat4_from_trs(Vec3.zero(), rot, Vec3.one())
+            Mat4 mvp = cam.view_proj_gl(aspect).mul(model)
+            begin_default_frame(dev, win, Color.dark_slate(), true)
+            draw_mesh_mvp(dev, cube, mat, mvp)
+            end_default_frame(dev, win)
+
+    dev.close()
+    win.close()
+    return 0

@@ -1,0 +1,61 @@
+// Low-level extern "C" bindings to native/artha_gfx_shim.c (platform/window section).
+// All structs here MUST be #[repr(C)] and match native/artha_gfx_shim.h verbatim.
+
+#[repr(C)]
+pub struct RawEvent:
+    pub u32 window_id
+    pub u32 kind
+    pub i32 i0
+    pub i32 i1
+    pub i32 i2
+    pub i32 i3
+    pub f64 d0
+    pub f64 d1
+
+#[repr(C)]
+pub struct RawWindowInfo:
+    pub u32 window_id
+    pub u32 ctx_gen
+    pub i32 ok
+
+extern "C":
+    pub fn *mut u8 malloc(usize size)
+    pub fn free(*mut u8 ptr)
+
+    pub fn RawWindowInfo agfx_win_open(
+        i32 width,
+        i32 height,
+        *const u8 title_utf8,
+        i32 resizable,
+        i32 vsync,
+        i32 fullscreen,
+        i32 gl_major,
+        i32 gl_minor,
+        i32 debug_ctx,
+        i32 platform_hint
+    )
+    pub fn agfx_win_close(u32 window_id, u32 ctx_gen)
+    pub fn i32 agfx_win_is_alive(u32 window_id, u32 ctx_gen)
+    pub fn i32 agfx_win_is_owner_thread(u32 window_id, u32 ctx_gen)
+    pub fn i32 agfx_win_is_open(u32 window_id, u32 ctx_gen)
+    pub fn agfx_win_request_close(u32 window_id, u32 ctx_gen)
+    pub fn agfx_win_poll_events()
+    pub fn i32 agfx_win_pop_event(*mut RawEvent out_ev)
+    pub fn u32 agfx_win_dropped_events()
+    pub fn i32 agfx_win_get_framebuffer_size(u32 window_id, u32 ctx_gen, *mut i32 out_w, *mut i32 out_h)
+    pub fn i32 agfx_win_get_window_size(u32 window_id, u32 ctx_gen, *mut i32 out_w, *mut i32 out_h)
+    pub fn i32 agfx_win_get_content_scale(u32 window_id, u32 ctx_gen, *mut f32 out_x, *mut f32 out_y)
+    pub fn i32 agfx_win_make_current(u32 window_id, u32 ctx_gen)
+    pub fn agfx_win_swap_buffers(u32 window_id, u32 ctx_gen)
+    pub fn agfx_win_set_vsync(u32 window_id, u32 ctx_gen, i32 enabled)
+    pub fn agfx_win_set_title(u32 window_id, u32 ctx_gen, *const u8 title_utf8)
+    pub fn agfx_win_set_cursor_mode(u32 window_id, u32 ctx_gen, i32 mode)
+    pub fn i32 agfx_win_get_key(u32 window_id, u32 ctx_gen, i32 key)
+    pub fn i32 agfx_win_get_mouse_button(u32 window_id, u32 ctx_gen, i32 button)
+    pub fn i32 agfx_win_get_cursor_pos(u32 window_id, u32 ctx_gen, *mut f64 out_x, *mut f64 out_y)
+    pub fn i32 agfx_win_live_count()
+    pub fn i32 agfx_glfw_is_initialized()
+    pub fn i32 agfx_win_active_platform()
+    pub fn u32 agfx_last_error(*mut u8 dst, u32 cap)
+    pub fn agfx_clear_last_error()
+    pub fn u8 agfx_next_device_id()

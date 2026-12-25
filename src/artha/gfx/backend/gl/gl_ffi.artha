@@ -1,0 +1,279 @@
+// OpenGL 3.3+ Core constants & extern "C" bindings to native/artha_gfx_shim.c.
+// Strictly isolated inside artha.gfx.backend.gl — never import elsewhere!
+
+pub const u32 GL_NO_ERROR = 0u32
+pub const u32 GL_FALSE = 0u32
+pub const u32 GL_TRUE = 1u32
+
+pub const u32 GL_DEPTH_BUFFER_BIT = 0x00000100u32
+pub const u32 GL_COLOR_BUFFER_BIT = 0x00004000u32
+
+pub const u32 GL_POINTS = 0x0000u32
+pub const u32 GL_LINES = 0x0001u32
+pub const u32 GL_TRIANGLES = 0x0004u32
+
+pub const u32 GL_LESS = 0x0201u32
+pub const u32 GL_LEQUAL = 0x0203u32
+pub const u32 GL_GREATER = 0x0204u32
+pub const u32 GL_ALWAYS = 0x0207u32
+
+pub const u32 GL_SRC_ALPHA = 0x0302u32
+pub const u32 GL_ONE_MINUS_SRC_ALPHA = 0x0303u32
+
+pub const u32 GL_FRONT = 0x0404u32
+pub const u32 GL_BACK = 0x0405u32
+pub const u32 GL_CCW = 0x0901u32
+
+pub const u32 GL_CULL_FACE = 0x0B44u32
+pub const u32 GL_DEPTH_TEST = 0x0B71u32
+pub const u32 GL_BLEND = 0x0BE2u32
+pub const u32 GL_SCISSOR_TEST = 0x0C11u32
+
+pub const u32 GL_TEXTURE_2D = 0x0DE1u32
+pub const u32 GL_TEXTURE0 = 0x84C0u32
+
+pub const u32 GL_UNSIGNED_BYTE = 0x1401u32
+pub const u32 GL_UNSIGNED_SHORT = 0x1403u32
+pub const u32 GL_UNSIGNED_INT = 0x1405u32
+pub const u32 GL_FLOAT = 0x1406u32
+
+pub const u32 GL_RED = 0x1903u32
+pub const u32 GL_RG = 0x8227u32
+pub const u32 GL_RGB = 0x1907u32
+pub const u32 GL_RGBA = 0x1908u32
+pub const u32 GL_DEPTH_COMPONENT = 0x1902u32
+pub const u32 GL_DEPTH_STENCIL = 0x84F9u32
+pub const u32 GL_R8 = 0x8229u32
+pub const u32 GL_RG8 = 0x822Bu32
+pub const u32 GL_RGB8 = 0x8051u32
+pub const u32 GL_RGBA8 = 0x8058u32
+pub const u32 GL_SRGB8_ALPHA8 = 0x8C43u32
+pub const u32 GL_DEPTH_COMPONENT32F = 0x8CACu32
+pub const u32 GL_DEPTH24_STENCIL8 = 0x88F0u32
+pub const u32 GL_UNSIGNED_INT_24_8 = 0x84FAu32
+
+pub const u32 GL_PACK_ALIGNMENT = 0x0D05u32
+pub const u32 GL_UNPACK_ALIGNMENT = 0x0CF5u32
+
+pub const u32 GL_VENDOR = 0x1F00u32
+pub const u32 GL_RENDERER = 0x1F01u32
+pub const u32 GL_VERSION = 0x1F02u32
+
+pub const u32 GL_NEAREST = 0x2600u32
+pub const u32 GL_LINEAR = 0x2601u32
+pub const u32 GL_LINEAR_MIPMAP_LINEAR = 0x2703u32
+
+pub const u32 GL_TEXTURE_MAG_FILTER = 0x2800u32
+pub const u32 GL_TEXTURE_MIN_FILTER = 0x2801u32
+pub const u32 GL_TEXTURE_WRAP_S = 0x2802u32
+pub const u32 GL_TEXTURE_WRAP_T = 0x2803u32
+pub const u32 GL_REPEAT = 0x2901u32
+pub const u32 GL_MIRRORED_REPEAT = 0x8370u32
+pub const u32 GL_CLAMP_TO_EDGE = 0x812Fu32
+pub const u32 GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FEu32
+
+pub const u32 GL_ARRAY_BUFFER = 0x8892u32
+pub const u32 GL_ELEMENT_ARRAY_BUFFER = 0x8893u32
+pub const u32 GL_UNIFORM_BUFFER = 0x8A11u32
+pub const u32 GL_SHADER_STORAGE_BUFFER = 0x90D2u32
+pub const u32 GL_INVALID_INDEX = 0xFFFFFFFFu32
+
+pub const u32 GL_STREAM_DRAW = 0x88E0u32
+pub const u32 GL_STATIC_DRAW = 0x88E4u32
+pub const u32 GL_DYNAMIC_DRAW = 0x88E8u32
+
+pub const u32 GL_FRAGMENT_SHADER = 0x8B30u32
+pub const u32 GL_VERTEX_SHADER = 0x8B31u32
+pub const u32 GL_COMPILE_STATUS = 0x8B81u32
+pub const u32 GL_LINK_STATUS = 0x8B82u32
+pub const u32 GL_INFO_LOG_LENGTH = 0x8B84u32
+
+pub const u32 GL_FRAMEBUFFER = 0x8D40u32
+pub const u32 GL_COLOR_ATTACHMENT0 = 0x8CE0u32
+pub const u32 GL_DEPTH_ATTACHMENT = 0x8D00u32
+pub const u32 GL_DEPTH_STENCIL_ATTACHMENT = 0x821Au32
+pub const u32 GL_FRAMEBUFFER_COMPLETE = 0x8CD5u32
+
+pub const u32 GL_MAP_WRITE_BIT = 0x0002u32
+pub const u32 GL_MAP_PERSISTENT_BIT = 0x0040u32
+pub const u32 GL_MAP_COHERENT_BIT = 0x0080u32
+pub const u32 GL_DYNAMIC_STORAGE_BIT = 0x0100u32
+
+pub const u32 GL_TIME_ELAPSED = 0x88BFu32
+pub const u32 GL_QUERY_RESULT = 0x8866u32
+pub const u32 GL_QUERY_RESULT_AVAILABLE = 0x8867u32
+
+#[repr(C)]
+pub struct GlInfo:
+    pub i32 major
+    pub i32 minor
+    pub i32 has_khr_debug
+    pub i32 has_timer_query
+
+#[repr(C)]
+pub struct GlCapsRaw:
+    pub i32 major
+    pub i32 minor
+    pub i32 has_dsa
+    pub i32 has_buffer_storage
+    pub i32 has_tex_storage
+    pub i32 has_attrib_binding
+    pub i32 has_base_instance
+    pub i32 has_ssbo
+    pub i32 has_mdi
+    pub i32 has_khr_debug
+    pub i32 has_timer_query
+    pub i32 has_anisotropy
+    pub i32 has_clip_control
+    pub i32 max_texture_size
+    pub i32 max_texture_units
+    pub i32 max_ubo_size
+    pub i32 max_ubo_bindings
+    pub i32 ubo_offset_align
+    pub i32 max_vertex_attribs
+    pub i32 max_color_attachments
+    pub i32 max_samples
+    pub f32 max_anisotropy
+
+#[repr(C)]
+pub struct GlDebugMsg:
+    pub u32 source
+    pub u32 msg_type
+    pub u32 id
+    pub u32 severity
+    pub u8[256] message
+
+extern "C":
+    pub fn i32 agfx_gl_load(u32 window_id, u32 ctx_gen, *mut GlInfo out_info)
+    pub fn i32 agfx_gl_query_caps(*mut GlCapsRaw out_caps)
+    pub fn i32 agfx_gl_enable_debug(i32 synchronous)
+    pub fn i32 agfx_gl_pop_debug_msg(*mut GlDebugMsg out_msg)
+    pub fn agfx_gl_clear_debug_msgs()
+    pub fn *const u8 agfx_gl_get_string_ascii(u32 name)
+
+    pub fn u32 agfx_gl_get_error()
+    pub fn agfx_gl_get_integerv(u32 pname, *mut i32 out_data)
+    pub fn agfx_gl_viewport(i32 x, i32 y, i32 w, i32 h)
+    pub fn agfx_gl_scissor(i32 x, i32 y, i32 w, i32 h)
+    pub fn agfx_gl_enable(u32 cap)
+    pub fn agfx_gl_disable(u32 cap)
+    pub fn agfx_gl_clear_color(f32 r, f32 g, f32 b, f32 a)
+    pub fn agfx_gl_clear_depth(f64 d)
+    pub fn agfx_gl_clear(u32 mask)
+    pub fn agfx_gl_depth_func(u32 func)
+    pub fn agfx_gl_depth_mask(u8 flag)
+    pub fn agfx_gl_cull_face(u32 mode)
+    pub fn agfx_gl_front_face(u32 mode)
+    pub fn agfx_gl_blend_func(u32 sfactor, u32 dfactor)
+    pub fn agfx_gl_blend_func_separate(u32 src_rgb, u32 dst_rgb, u32 src_a, u32 dst_a)
+    pub fn agfx_gl_finish()
+
+    pub fn agfx_gl_gen_buffers(i32 n, *mut u32 out_ids)
+    pub fn agfx_gl_delete_buffers(i32 n, *const u32 ids)
+    pub fn agfx_gl_bind_buffer(u32 target, u32 id)
+    pub fn agfx_gl_bind_buffer_base(u32 target, u32 index, u32 id)
+    pub fn agfx_gl_bind_buffer_range(u32 target, u32 index, u32 id, isize offset, isize size)
+    pub fn agfx_gl_buffer_data(u32 target, isize size, *const u8 data, u32 usage)
+    pub fn agfx_gl_buffer_sub_data(u32 target, isize offset, isize size, *const u8 data)
+
+    pub fn agfx_gl_gen_vertex_arrays(i32 n, *mut u32 out_ids)
+    pub fn agfx_gl_delete_vertex_arrays(i32 n, *const u32 ids)
+    pub fn agfx_gl_bind_vertex_array(u32 id)
+    pub fn agfx_gl_enable_vertex_attrib_array(u32 index)
+    pub fn agfx_gl_disable_vertex_attrib_array(u32 index)
+    pub fn agfx_gl_vertex_attrib_divisor(u32 index, u32 divisor)
+    pub fn agfx_gl_vertex_attrib_pointer(
+        u32 index,
+        i32 size,
+        u32 attr_type,
+        u8 normalized,
+        i32 stride,
+        usize byte_offset
+    )
+
+    pub fn agfx_gl_gen_textures(i32 n, *mut u32 out_ids)
+    pub fn agfx_gl_delete_textures(i32 n, *const u32 ids)
+    pub fn agfx_gl_active_texture(u32 unit)
+    pub fn agfx_gl_bind_texture(u32 target, u32 id)
+    pub fn agfx_gl_tex_image_2d(
+        u32 target,
+        i32 level,
+        i32 internal_format,
+        i32 width,
+        i32 height,
+        i32 border,
+        u32 format,
+        u32 px_type,
+        *const u8 pixels
+    )
+    pub fn agfx_gl_tex_sub_image_2d(
+        u32 target,
+        i32 level,
+        i32 xoffset,
+        i32 yoffset,
+        i32 width,
+        i32 height,
+        u32 format,
+        u32 px_type,
+        *const u8 pixels
+    )
+    pub fn agfx_gl_tex_parameteri(u32 target, u32 pname, i32 param)
+    pub fn agfx_gl_generate_mipmap(u32 target)
+
+    pub fn agfx_gl_gen_samplers(i32 n, *mut u32 out_ids)
+    pub fn agfx_gl_delete_samplers(i32 n, *const u32 ids)
+    pub fn agfx_gl_bind_sampler(u32 unit, u32 id)
+    pub fn agfx_gl_sampler_parameteri(u32 sampler, u32 pname, i32 param)
+    pub fn agfx_gl_sampler_parameterf(u32 sampler, u32 pname, f32 param)
+
+    pub fn u32 agfx_gl_create_shader(u32 shader_type)
+    pub fn agfx_gl_delete_shader(u32 shader)
+    pub fn agfx_gl_shader_source_len(u32 shader, *const u8 src, i32 len)
+    pub fn agfx_gl_compile_shader(u32 shader)
+    pub fn agfx_gl_get_shaderiv(u32 shader, u32 pname, *mut i32 out_val)
+    pub fn agfx_gl_get_shader_info_log(u32 shader, i32 cap, *mut i32 out_len, *mut u8 out_log)
+
+    pub fn u32 agfx_gl_create_program()
+    pub fn agfx_gl_delete_program(u32 program)
+    pub fn agfx_gl_attach_shader(u32 program, u32 shader)
+    pub fn agfx_gl_detach_shader(u32 program, u32 shader)
+    pub fn agfx_gl_link_program(u32 program)
+    pub fn agfx_gl_get_programiv(u32 program, u32 pname, *mut i32 out_val)
+    pub fn agfx_gl_get_program_info_log(u32 program, i32 cap, *mut i32 out_len, *mut u8 out_log)
+    pub fn agfx_gl_use_program(u32 program)
+
+    pub fn i32 agfx_gl_get_uniform_location(u32 program, *const u8 name)
+    pub fn agfx_gl_uniform1i(i32 loc, i32 v0)
+    pub fn agfx_gl_uniform1f(i32 loc, f32 v0)
+    pub fn agfx_gl_uniform2f(i32 loc, f32 v0, f32 v1)
+    pub fn agfx_gl_uniform3f(i32 loc, f32 v0, f32 v1, f32 v2)
+    pub fn agfx_gl_uniform4f(i32 loc, f32 v0, f32 v1, f32 v2, f32 v3)
+    pub fn agfx_gl_uniform_matrix3fv(i32 loc, i32 count, u8 transpose, *const f32 val)
+    pub fn agfx_gl_uniform_matrix4fv(i32 loc, i32 count, u8 transpose, *const f32 val)
+    pub fn u32 agfx_gl_get_uniform_block_index(u32 program, *const u8 name)
+    pub fn agfx_gl_uniform_block_binding(u32 program, u32 block_index, u32 binding)
+
+    pub fn agfx_gl_gen_framebuffers(i32 n, *mut u32 out_ids)
+    pub fn agfx_gl_delete_framebuffers(i32 n, *const u32 ids)
+    pub fn agfx_gl_bind_framebuffer(u32 target, u32 id)
+    pub fn agfx_gl_framebuffer_texture_2d(u32 target, u32 attachment, u32 textarget, u32 texture, i32 level)
+    pub fn u32 agfx_gl_check_framebuffer_status(u32 target)
+
+    pub fn agfx_gl_buffer_storage(u32 target, isize size, *const u8 data, u32 flags)
+    pub fn *mut u8 agfx_gl_map_buffer_range(u32 target, isize offset, isize length, u32 access)
+    pub fn i32 agfx_gl_unmap_buffer(u32 target)
+
+    pub fn agfx_gl_gen_queries(i32 n, *mut u32 out_ids)
+    pub fn agfx_gl_delete_queries(i32 n, *const u32 ids)
+    pub fn agfx_gl_begin_query(u32 target, u32 id)
+    pub fn agfx_gl_end_query(u32 target)
+    pub fn agfx_gl_get_query_objectuiv(u32 id, u32 pname, *mut u32 out_val)
+    pub fn agfx_gl_get_query_objectui64v(u32 id, u32 pname, *mut u64 out_val)
+
+    pub fn agfx_gl_draw_arrays(u32 mode, i32 first, i32 count)
+    pub fn agfx_gl_draw_elements(u32 mode, i32 count, u32 idx_type, usize byte_offset)
+    pub fn agfx_gl_draw_elements_base_vertex(u32 mode, i32 count, u32 idx_type, usize byte_offset, i32 base_vertex)
+    pub fn agfx_gl_draw_arrays_instanced(u32 mode, i32 first, i32 count, i32 instance_count)
+    pub fn agfx_gl_draw_elements_instanced_base_vertex(u32 mode, i32 count, u32 idx_type, usize byte_offset, i32 instance_count, i32 base_vertex)
+    pub fn agfx_gl_read_pixels(i32 x, i32 y, i32 w, i32 h, u32 format, u32 px_type, *mut u8 out_data)
+    pub fn agfx_gl_pixel_storei(u32 pname, i32 param)

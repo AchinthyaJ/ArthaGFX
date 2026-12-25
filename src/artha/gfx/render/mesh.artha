@@ -1,0 +1,93 @@
+// High-level Mesh, standard VertexP3N3U2, and basic geometric primitives.
+
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.math.vec
+
+// 32 bytes interleaved vertex: position(12B) + normal(12B) + uv(8B)
+#[repr(C)]
+pub struct VertexP3N3U2:
+    pub Vec3 pos
+    pub Vec3 normal
+    pub Vec2 uv
+
+pub struct Mesh:
+    pub BufferHandle vbo
+    pub BufferHandle ebo
+    pub u32 vertex_count
+    pub u32 index_count
+    pub IndexType index_type
+
+impl Mesh:
+    pub fn bool is_indexed(self):
+        return self.ebo.is_valid() and self.index_count > 0u32
+
+// Writes a unit cube (side = 1.0, centered at origin, CCW outward winding):
+// 24 unique vertices (proper per-face normals & UVs), 36 u16 indices.
+pub fn fill_cube_vertices(inout VertexP3N3U2[24] v):
+    // +Z front
+    v[0]  = VertexP3N3U2(pos: Vec3.new(-0.5f32, -0.5f32,  0.5f32), normal: Vec3.new(0.0f32, 0.0f32, 1.0f32), uv: Vec2.new(0.0f32, 0.0f32))
+    v[1]  = VertexP3N3U2(pos: Vec3.new( 0.5f32, -0.5f32,  0.5f32), normal: Vec3.new(0.0f32, 0.0f32, 1.0f32), uv: Vec2.new(1.0f32, 0.0f32))
+    v[2]  = VertexP3N3U2(pos: Vec3.new( 0.5f32,  0.5f32,  0.5f32), normal: Vec3.new(0.0f32, 0.0f32, 1.0f32), uv: Vec2.new(1.0f32, 1.0f32))
+    v[3]  = VertexP3N3U2(pos: Vec3.new(-0.5f32,  0.5f32,  0.5f32), normal: Vec3.new(0.0f32, 0.0f32, 1.0f32), uv: Vec2.new(0.0f32, 1.0f32))
+    // -Z back
+    v[4]  = VertexP3N3U2(pos: Vec3.new( 0.5f32, -0.5f32, -0.5f32), normal: Vec3.new(0.0f32, 0.0f32, -1.0f32), uv: Vec2.new(0.0f32, 0.0f32))
+    v[5]  = VertexP3N3U2(pos: Vec3.new(-0.5f32, -0.5f32, -0.5f32), normal: Vec3.new(0.0f32, 0.0f32, -1.0f32), uv: Vec2.new(1.0f32, 0.0f32))
+    v[6]  = VertexP3N3U2(pos: Vec3.new(-0.5f32,  0.5f32, -0.5f32), normal: Vec3.new(0.0f32, 0.0f32, -1.0f32), uv: Vec2.new(1.0f32, 1.0f32))
+    v[7]  = VertexP3N3U2(pos: Vec3.new( 0.5f32,  0.5f32, -0.5f32), normal: Vec3.new(0.0f32, 0.0f32, -1.0f32), uv: Vec2.new(0.0f32, 1.0f32))
+    // +X right
+    v[8]  = VertexP3N3U2(pos: Vec3.new( 0.5f32, -0.5f32,  0.5f32), normal: Vec3.new(1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(0.0f32, 0.0f32))
+    v[9]  = VertexP3N3U2(pos: Vec3.new( 0.5f32, -0.5f32, -0.5f32), normal: Vec3.new(1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(1.0f32, 0.0f32))
+    v[10] = VertexP3N3U2(pos: Vec3.new( 0.5f32,  0.5f32, -0.5f32), normal: Vec3.new(1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(1.0f32, 1.0f32))
+    v[11] = VertexP3N3U2(pos: Vec3.new( 0.5f32,  0.5f32,  0.5f32), normal: Vec3.new(1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(0.0f32, 1.0f32))
+    // -X left
+    v[12] = VertexP3N3U2(pos: Vec3.new(-0.5f32, -0.5f32, -0.5f32), normal: Vec3.new(-1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(0.0f32, 0.0f32))
+    v[13] = VertexP3N3U2(pos: Vec3.new(-0.5f32, -0.5f32,  0.5f32), normal: Vec3.new(-1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(1.0f32, 0.0f32))
+    v[14] = VertexP3N3U2(pos: Vec3.new(-0.5f32,  0.5f32,  0.5f32), normal: Vec3.new(-1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(1.0f32, 1.0f32))
+    v[15] = VertexP3N3U2(pos: Vec3.new(-0.5f32,  0.5f32, -0.5f32), normal: Vec3.new(-1.0f32, 0.0f32, 0.0f32), uv: Vec2.new(0.0f32, 1.0f32))
+    // +Y top
+    v[16] = VertexP3N3U2(pos: Vec3.new(-0.5f32,  0.5f32,  0.5f32), normal: Vec3.new(0.0f32, 1.0f32, 0.0f32), uv: Vec2.new(0.0f32, 0.0f32))
+    v[17] = VertexP3N3U2(pos: Vec3.new( 0.5f32,  0.5f32,  0.5f32), normal: Vec3.new(0.0f32, 1.0f32, 0.0f32), uv: Vec2.new(1.0f32, 0.0f32))
+    v[18] = VertexP3N3U2(pos: Vec3.new( 0.5f32,  0.5f32, -0.5f32), normal: Vec3.new(0.0f32, 1.0f32, 0.0f32), uv: Vec2.new(1.0f32, 1.0f32))
+    v[19] = VertexP3N3U2(pos: Vec3.new(-0.5f32,  0.5f32, -0.5f32), normal: Vec3.new(0.0f32, 1.0f32, 0.0f32), uv: Vec2.new(0.0f32, 1.0f32))
+    // -Y bottom
+    v[20] = VertexP3N3U2(pos: Vec3.new(-0.5f32, -0.5f32, -0.5f32), normal: Vec3.new(0.0f32, -1.0f32, 0.0f32), uv: Vec2.new(0.0f32, 0.0f32))
+    v[21] = VertexP3N3U2(pos: Vec3.new( 0.5f32, -0.5f32, -0.5f32), normal: Vec3.new(0.0f32, -1.0f32, 0.0f32), uv: Vec2.new(1.0f32, 0.0f32))
+    v[22] = VertexP3N3U2(pos: Vec3.new( 0.5f32, -0.5f32,  0.5f32), normal: Vec3.new(0.0f32, -1.0f32, 0.0f32), uv: Vec2.new(1.0f32, 1.0f32))
+    v[23] = VertexP3N3U2(pos: Vec3.new(-0.5f32, -0.5f32,  0.5f32), normal: Vec3.new(0.0f32, -1.0f32, 0.0f32), uv: Vec2.new(0.0f32, 1.0f32))
+
+pub fn fill_cube_indices(inout u16[36] idx):
+    i32 face = 0
+    while(face < 6):
+        u16 base = (face * 4) as u16
+        i32 o = face * 6
+        idx[o + 0] = base + 0u16
+        idx[o + 1] = base + 1u16
+        idx[o + 2] = base + 2u16
+        idx[o + 3] = base + 2u16
+        idx[o + 4] = base + 3u16
+        idx[o + 5] = base + 0u16
+        face += 1
+
+// Procedural 64x64 RGBA8 checkerboard texture (writes 16384 bytes into `px`).
+// Takes a pointer so callers can heap-allocate instead of expanding `[0u8; 16384]` in AIR.
+pub fn fill_checkerboard_64x64_rgba8(*mut u8 px):
+    i32 y = 0
+    while(y < 64):
+        i32 x = 0
+        while(x < 64):
+            bool cell = (((x / 8) + (y / 8)) % 2) == 0
+            usize o = ((y * 64 + x) * 4) as usize
+            unsafe:
+                if(cell):
+                    *(px.add(o + 0usize)) = 235u8
+                    *(px.add(o + 1usize)) = 240u8
+                    *(px.add(o + 2usize)) = 250u8
+                    *(px.add(o + 3usize)) = 255u8
+                else:
+                    *(px.add(o + 0usize)) = 45u8
+                    *(px.add(o + 1usize)) = 125u8
+                    *(px.add(o + 2usize)) = 215u8
+                    *(px.add(o + 3usize)) = 255u8
+            x += 1
+        y += 1

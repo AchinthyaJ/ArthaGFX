@@ -1,0 +1,480 @@
+// Matched ArthaGFX benchmark suite (BM-01..BM-10) using GlDevice, GlPools,
+// GlState cache, VertexBatchP3N3U2, and GlTimerRing.
+// Identical shaders, geometry, resolution (1280x720), VSync OFF, warmup=60, N=300.
+
+import artha.core.option
+import artha.std.time
+import artha.gfx.error
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.platform.key
+import artha.gfx.platform.glfw_ffi
+import artha.gfx.platform
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.core.caps
+import artha.gfx.backend.gl
+import artha.gfx.backend.gl.gl_ffi
+import artha.gfx.backend.gl.timer
+import artha.gfx.render.mesh
+import artha.gfx.render.batch
+
+#[repr(C)]
+struct Timeval:
+    i64 tv_sec
+    i64 tv_usec
+
+#[repr(C)]
+struct Rusage:
+    Timeval ru_utime
+    Timeval ru_stime
+    i64 ru_maxrss
+    i64[13] pad
+
+extern "C":
+    fn i32 puts(*const u8 s)
+    fn *mut u8 getenv(*const u8 name)
+    fn *mut u8 memcpy(*mut u8 dst, *const u8 src, usize n)
+    fn *mut u8 calloc(usize nmemb, usize size)
+    fn free(*mut u8 ptr)
+    fn i32 getrusage(i32 who, *mut Rusage usage)
+
+fn sort_u64(*mut u64 arr, i32 n):
+    // Insertion sort (n <= 300, tiny & fast)
+    i32 i = 1
+    while(i < n):
+        unsafe:
+            u64 key = *(arr.add(i as usize))
+            i32 j = i - 1
+            while(j >= 0 and *(arr.add(j as usize)) > key):
+                *(arr.add((j + 1) as usize)) = *(arr.add(j as usize))
+                j -= 1
+            *(arr.add((j + 1) as usize)) = key
+        i += 1
+
+fn report_stats(str name, *mut u64 arr, i32 n, u64 gpu_ns, i32 draws):
+    sort_u64(arr, n)
+    unsafe:
+        u64 v50 = *(arr.add((n / 2) as usize))
+        u64 v95 = *(arr.add(((n * 95) / 100) as usize))
+        u64 v99 = *(arr.add(((n * 99) / 100) as usize))
+        f64 p50 = (v50 as f64) / 1000.0
+        f64 p95 = (v95 as f64) / 1000.0
+        f64 p99 = (v99 as f64) / 1000.0
+        f64 gms = (gpu_ns as f64) / 1000000.0
+        output("{name} | p50={p50} us | p95={p95} us | p99={p99} us | gpu={gms} ms | draws={draws}")
+
+fn i32 main():
+    i32 plat = PLATFORM_ANY
+    unsafe:
+        *mut u8 fx11 = getenv("AGFX_FORCE_X11")
+        if(!fx11.is_null()):
+            plat = PLATFORM_X11
+
+    u64 t_start = monotonic_ns()
+    WindowDesc wdesc = WindowDesc.create(1280, 720, "Bench ArthaGFX")
+    wdesc.vsync = false
+    wdesc.platform_hint = plat
+    WindowOpenResult wres = Window.open(wdesc)
+    if(!wres.ok):
+        output("FAIL: window open")
+        return 1
+    Window win = wres.take_window()
+
+    GlDeviceCreateMeta dmeta = GlDevice.init_for_window(win, false)
+    if(!dmeta.ok):
+        output("FAIL: GlDevice init")
+        win.close()
+        return 2
+    GlDevice dev = GlDevice.from_meta(dmeta)
+    dev.begin_pass(RenderPassDesc.clear_default(1280, 720, Color.dark_slate(), true))
+    win.swap_buffers()
+    u64 t_bm01 = monotonic_ns() - t_start
+
+    output("=== ArthaGFX Benchmark ===")
+    unsafe:
+        puts(agfx_gl_get_string_ascii(GL_RENDERER))
+        puts(agfx_gl_get_string_ascii(GL_VERSION))
+        i32 ap = agfx_win_active_platform()
+        output("Platform={ap} (1=Wayland,2=X11) | VSync=OFF | opt=o2")
+    f64 bm01_ms = (t_bm01 as f64) / 1000000.0
+    output("BM-01_startup | wall={bm01_ms} ms")
+
+    win.poll_events()
+    Extent2u fb = win.framebuffer_size()
+    i32 fbw = fb.width as i32
+    i32 fbh = fb.height as i32
+    if(fbw <= 0):
+        fbw = 1280
+    if(fbh <= 0):
+        fbh = 720
+
+    *mut u64 samples = 0 as *mut u64
+    unsafe:
+        samples = calloc(300usize, 8usize) as *mut u64
+
+    GlTimerRing timer = GlTimerRing.create()
+
+    // Shaders (exact match to bench_all.c)
+    str tri_vs = "#version 330 core\nlayout(location=0) in vec2 aPos;\nlayout(location=1) in vec3 aCol;\nout vec3 vCol;\nvoid main(){{ vCol=aCol; gl_Position=vec4(aPos,0.0,1.0); }}\n"
+    str tri_fs = "#version 330 core\nin vec3 vCol;\nout vec4 FragColor;\nvoid main(){{ FragColor=vec4(vCol,1.0); }}\n"
+    str cube_vs = "#version 330 core\nlayout(location=0) in vec3 aPos;\nlayout(location=1) in vec3 aN;\nlayout(location=2) in vec2 aUV;\nuniform mat4 uMVP;\nout vec3 vN;\nvoid main(){{ vN=aN; gl_Position=uMVP*vec4(aPos,1.0); }}\n"
+    str cube_fs = "#version 330 core\nin vec3 vN;\nout vec4 FragColor;\nvoid main(){{ float d=max(dot(normalize(vN),normalize(vec3(0.4,0.8,0.6))),0.25); FragColor=vec4(d,d*0.8,d*0.6,1.0); }}\n"
+    str inst_vs = "#version 330 core\nlayout(location=0) in vec3 aPos;\nlayout(location=1) in vec3 aN;\nlayout(location=3) in vec4 aOffScale;\nuniform mat4 uVP;\nout vec3 vN;\nvoid main(){{ vN=aN; gl_Position=uVP*vec4(aPos*aOffScale.w+aOffScale.xyz,1.0); }}\n"
+
+    // BM-02: Clear + triangle (warmup=60, N=300)
+    ShaderHandle tsh = ShaderHandle.invalid()
+    match(dev.create_shader(tri_vs, tri_fs)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            tsh = h
+        case Result::[ShaderHandle, GfxError].Err(_e):
+            return 3
+    VertexLayout tly = VertexLayout.empty(20)
+    tly = tly.with_attr(0u32, VertexFormat.Float2, 0u32, 0u32)
+    tly = tly.with_attr(1u32, VertexFormat.Float3, 8u32, 0u32)
+    PipelineHandle tpipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc(shader: tsh, layout: tly, topology: Topology.Triangles, depth_test: false, depth_write: false, depth_func: CompareFunc.Less, cull_mode: CullMode.None, blend_mode: BlendMode.Opaque))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            tpipe = h
+        case Result::[PipelineHandle, GfxError].Err(_e):
+            return 4
+    f32[15] tri = [0.0f32, 0.6f32, 1.0f32, 0.0f32, 0.0f32, -0.6f32, -0.5f32, 0.0f32, 1.0f32, 0.0f32, 0.6f32, -0.5f32, 0.0f32, 0.0f32, 1.0f32]
+    BufferHandle tvbo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 60usize), tri.as_ptr() as *const u8, 60usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                tvbo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 5
+    i32 f = 0
+    while(f < 360):
+        u64 t0 = monotonic_ns()
+        timer.begin_frame()
+        dev.begin_pass(RenderPassDesc.clear_default(fbw, fbh, Color.dark_slate(), false))
+        dev.bind_pipeline(tpipe)
+        dev.bind_vertex_buffer(tvbo, 0usize)
+        dev.draw(3u32, 0u32)
+        timer.end_frame()
+        win.swap_buffers()
+        u64 t1 = monotonic_ns()
+        if(f >= 60):
+            unsafe:
+                *(samples.add((f - 60) as usize)) = t1 - t0
+        f += 1
+    report_stats("BM-02_triangle", samples, 300, timer.last_gpu_ns, 1)
+
+    // Cube setup
+    ShaderHandle csh = ShaderHandle.invalid()
+    match(dev.create_shader(cube_vs, cube_fs)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            csh = h
+        case Result::[ShaderHandle, GfxError].Err(_e):
+            return 6
+    i32 loc_mvp = dev.get_uniform_location(csh, "uMVP")
+    PipelineHandle cpipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc.standard_3d(csh, VertexLayout.p3n3u2()))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            cpipe = h
+        case Result::[PipelineHandle, GfxError].Err(_e):
+            return 7
+    VertexBatchP3N3U2 one_cube = VertexBatchP3N3U2.with_capacity(24usize, 36usize)
+    one_cube.push_cube_at(Vec3.zero(), 0.2f32)
+    BufferHandle cvbo = BufferHandle.invalid()
+    BufferHandle cebo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, one_cube.vertex_bytes()), one_cube.verts as *const u8, one_cube.vertex_bytes())):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                cvbo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 8
+        match(dev.create_buffer_raw(BufferDesc.index(BufferUsage.Static, one_cube.index_bytes()), one_cube.indices as *const u8, one_cube.index_bytes())):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                cebo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 9
+    one_cube.close()
+
+    // BM-03: 500 indexed cube draws/frame
+    f = 0
+    while(f < 360):
+        u64 t0 = monotonic_ns()
+        dev.begin_pass(RenderPassDesc.clear_default(fbw, fbh, Color.dark_slate(), true))
+        dev.bind_pipeline(cpipe)
+        dev.bind_vertex_buffer(cvbo, 0usize)
+        dev.bind_index_buffer(cebo, IndexType.U32, 0usize)
+        i32 d = 0
+        while(d < 500):
+            Mat4 m = Mat4.identity()
+            m.m[12] = (((d % 25) - 12) as f32) * 0.07f32
+            m.m[13] = (((d / 25) - 10) as f32) * 0.07f32
+            dev.set_uniform_mat4(csh, loc_mvp, m)
+            dev.draw_indexed(36u32, 0)
+            d += 1
+        win.swap_buffers()
+        if(f >= 60):
+            unsafe:
+                *(samples.add((f - 60) as usize)) = monotonic_ns() - t0
+        f += 1
+    report_stats("BM-03_cube_500draws", samples, 300, 0u64, 500)
+
+    // BM-04: Large static batch (512 cubes = 6,144 tris per draw x 10 draws)
+    VertexBatchP3N3U2 big = VertexBatchP3N3U2.with_capacity(512usize * 24usize, 512usize * 36usize)
+    i32 ci = 0
+    while(ci < 512):
+        f32 cx = (((ci % 16) - 8) as f32) * 0.1f32
+        f32 cy = ((((ci / 16) % 16) - 8) as f32) * 0.1f32
+        big.push_cube_at(Vec3.new(cx, cy, -0.5f32), 0.02f32)
+        ci += 1
+    BufferHandle bvbo = BufferHandle.invalid()
+    BufferHandle bebo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, big.vertex_bytes()), big.verts as *const u8, big.vertex_bytes())):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                bvbo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 10
+        match(dev.create_buffer_raw(BufferDesc.index(BufferUsage.Static, big.index_bytes()), big.indices as *const u8, big.index_bytes())):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                bebo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 11
+    u32 big_idx = big.idx_count as u32
+    big.close()
+    f = 0
+    while(f < 360):
+        u64 t0 = monotonic_ns()
+        dev.begin_pass(RenderPassDesc.clear_default(fbw, fbh, Color.dark_slate(), true))
+        dev.bind_pipeline(cpipe)
+        dev.bind_vertex_buffer(bvbo, 0usize)
+        dev.bind_index_buffer(bebo, IndexType.U32, 0usize)
+        dev.set_uniform_mat4(csh, loc_mvp, Mat4.identity())
+        i32 d = 0
+        while(d < 10):
+            dev.draw_indexed(big_idx, 0)
+            d += 1
+        win.swap_buffers()
+        if(f >= 60):
+            unsafe:
+                *(samples.add((f - 60) as usize)) = monotonic_ns() - t0
+        f += 1
+    report_stats("BM-04_large_batch", samples, 300, 0u64, 10)
+
+    // BM-05: 10,000 instanced cubes
+    ShaderHandle ish = ShaderHandle.invalid()
+    match(dev.create_shader(inst_vs, cube_fs)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            ish = h
+        case Result::[ShaderHandle, GfxError].Err(_e):
+            return 12
+    i32 loc_vp = dev.get_uniform_location(ish, "uVP")
+    PipelineHandle ipipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc.standard_3d(ish, VertexLayout.p3n3u2()))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            ipipe = h
+        case Result::[PipelineHandle, GfxError].Err(_e):
+            return 13
+    VertexLayout inst_ly = VertexLayout.empty(16)
+    inst_ly = inst_ly.with_attr(3u32, VertexFormat.Float4, 0u32, 1u32)
+    BufferHandle ivbo = BufferHandle.invalid()
+    unsafe:
+        *mut f32 inst_mem = calloc(10000usize * 4usize, 4usize) as *mut f32
+        i32 ii = 0
+        while(ii < 10000):
+            *(inst_mem.add((ii * 4 + 0) as usize)) = (((ii % 100) - 50) as f32) * 0.019f32
+            *(inst_mem.add((ii * 4 + 1) as usize)) = (((ii / 100) - 50) as f32) * 0.019f32
+            *(inst_mem.add((ii * 4 + 2) as usize)) = 0.0f32
+            *(inst_mem.add((ii * 4 + 3) as usize)) = 0.03f32
+            ii += 1
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 160000usize), inst_mem as *const u8, 160000usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                ivbo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                free(inst_mem as *mut u8)
+                return 14
+        free(inst_mem as *mut u8)
+    dev.bind_pipeline(ipipe)
+    dev.bind_vertex_buffer(cvbo, 0usize)
+    dev.bind_instance_buffer(ivbo, inst_ly, 0usize)
+    dev.bind_index_buffer(cebo, IndexType.U32, 0usize)
+    f = 0
+    while(f < 360):
+        u64 t0 = monotonic_ns()
+        dev.begin_pass(RenderPassDesc.clear_default(fbw, fbh, Color.dark_slate(), true))
+        dev.bind_pipeline(ipipe)
+        dev.set_uniform_mat4(ish, loc_vp, Mat4.identity())
+        dev.draw_indexed_instanced(36u32, 10000u32, 0)
+        win.swap_buffers()
+        if(f >= 60):
+            unsafe:
+                *(samples.add((f - 60) as usize)) = monotonic_ns() - t0
+        f += 1
+    report_stats("BM-05_instanced_10k", samples, 300, 0u64, 1)
+
+    // BM-06: 4 MiB dynamic buffer uploads
+    usize up_sz = 4usize * 1024usize * 1024usize
+    *mut u8 src4m = 0 as *mut u8
+    unsafe:
+        src4m = calloc(up_sz, 1usize)
+    BufferHandle dubo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Dynamic, up_sz), 0 as *const u8, 0usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                dubo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 15
+    i32 u = 0
+    while(u < 100):
+        unsafe:
+            *(src4m) = u as u8
+            u64 t0 = monotonic_ns()
+            dev.update_buffer_raw(dubo, 0usize, src4m as *const u8, up_sz)
+            *(samples.add(u as usize)) = monotonic_ns() - t0
+        u += 1
+    report_stats("BM-06_up4M_subdata", samples, 100, 0u64, 0)
+    u = 0
+    while(u < 100):
+        unsafe:
+            *(src4m) = u as u8
+            u64 t0 = monotonic_ns()
+            dev.orphan_and_update_buffer_raw(dubo, src4m as *const u8, up_sz)
+            *(samples.add(u as usize)) = monotonic_ns() - t0
+        u += 1
+    report_stats("BM-06_up4M_orphan", samples, 100, 0u64, 0)
+    if(dev.caps.has_buffer_storage):
+        BufferHandle pbuf = BufferHandle.invalid()
+        match(dev.create_persistent_buffer(BufferDesc.vertex(BufferUsage.Stream, up_sz))):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                pbuf = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 16
+        *mut u8 mp = dev.persistent_ptr(pbuf)
+        u = 0
+        while(u < 100):
+            unsafe:
+                *(src4m) = u as u8
+                u64 t0 = monotonic_ns()
+                memcpy(mp, src4m as *const u8, up_sz)
+                *(samples.add(u as usize)) = monotonic_ns() - t0
+            u += 1
+        report_stats("BM-06_up4M_persist", samples, 100, 0u64, 0)
+        dev.destroy_buffer(pbuf)
+    unsafe:
+        free(src4m)
+
+    // BM-07: 1024x1024 RGBA8 texture upload (20 iters)
+    *mut u8 tx1m = 0 as *mut u8
+    unsafe:
+        tx1m = calloc(1024usize * 1024usize * 4usize, 1usize)
+    TextureHandle tx = TextureHandle.invalid()
+    unsafe:
+        match(dev.create_texture_raw(TextureDesc.rgba8(1024, 1024, false), tx1m as *const u8, 4194304usize)):
+            case Result::[TextureHandle, GfxError].Ok(h):
+                tx = h
+            case Result::[TextureHandle, GfxError].Err(_e):
+                return 17
+    u64 tx_total = 0u64
+    i32 ti = 0
+    while(ti < 20):
+        unsafe:
+            u64 t0 = monotonic_ns()
+            dev.update_texture_2d_raw(tx, 0, 0, 1024, 1024, tx1m as *const u8, 4194304usize)
+            tx_total += monotonic_ns() - t0
+        ti += 1
+    f64 tx_ms = (tx_total as f64) / 1000000.0
+    output("BM-07_tex1024_x20 | total={tx_ms} ms")
+    dev.destroy_texture(tx)
+    unsafe:
+        free(tx1m)
+
+    // BM-08: Shader compilation (20 compiles)
+    u64 sh_total = 0u64
+    i32 si = 0
+    while(si < 20):
+        u64 t0 = monotonic_ns()
+        match(dev.create_shader(cube_vs, cube_fs)):
+            case Result::[ShaderHandle, GfxError].Ok(h):
+                sh_total += monotonic_ns() - t0
+                dev.destroy_shader(h)
+            case Result::[ShaderHandle, GfxError].Err(_e):
+                return 18
+        si += 1
+    f64 sh_ms = (sh_total as f64) / 1000000.0
+    output("BM-08_shader_x20 | total={sh_ms} ms")
+
+    // BM-09: Resource create/destroy churn (2000 buffers)
+    u8[64] tiny = [0u8; 64]
+    u64 ch_t0 = monotonic_ns()
+    i32 ch = 0
+    while(ch < 2000):
+        unsafe:
+            match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Dynamic, 64usize), tiny.as_ptr(), 64usize)):
+                case Result::[BufferHandle, GfxError].Ok(bh):
+                    dev.destroy_buffer(bh)
+                case Result::[BufferHandle, GfxError].Err(_e):
+                    return 19
+        ch += 1
+    f64 ch_ms = ((monotonic_ns() - ch_t0) as f64) / 1000000.0
+    output("BM-09_buf_churn_2k | total={ch_ms} ms")
+
+    // BM-10: Synthetic 64-chunk scene (offline pre-built VBO/EBO, 64 cubes each)
+    VertexBatchP3N3U2 ch_mesh = VertexBatchP3N3U2.with_capacity(64usize * 24usize, 64usize * 36usize)
+    i32 cc = 0
+    while(cc < 64):
+        f32 cx = (((cc % 8) - 4) as f32) * 0.05f32
+        f32 cy = (((cc / 8) - 4) as f32) * 0.05f32
+        ch_mesh.push_cube_at(Vec3.new(cx, cy, -0.2f32), 0.015f32)
+        cc += 1
+    BufferHandle[64] ch_vbos = [BufferHandle.invalid(); 64]
+    BufferHandle[64] ch_ebos = [BufferHandle.invalid(); 64]
+    i32 k = 0
+    while(k < 64):
+        unsafe:
+            match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, ch_mesh.vertex_bytes()), ch_mesh.verts as *const u8, ch_mesh.vertex_bytes())):
+                case Result::[BufferHandle, GfxError].Ok(h):
+                    ch_vbos[k] = h
+                case Result::[BufferHandle, GfxError].Err(_e):
+                    return 20
+            match(dev.create_buffer_raw(BufferDesc.index(BufferUsage.Static, ch_mesh.index_bytes()), ch_mesh.indices as *const u8, ch_mesh.index_bytes())):
+                case Result::[BufferHandle, GfxError].Ok(h):
+                    ch_ebos[k] = h
+                case Result::[BufferHandle, GfxError].Err(_e):
+                    return 21
+        k += 1
+    u32 ch_idx = ch_mesh.idx_count as u32
+    ch_mesh.close()
+    f = 0
+    while(f < 360):
+        u64 t0 = monotonic_ns()
+        dev.begin_pass(RenderPassDesc.clear_default(fbw, fbh, Color.dark_slate(), true))
+        dev.bind_pipeline(cpipe)
+        k = 0
+        while(k < 64):
+            Mat4 m = Mat4.identity()
+            m.m[12] = (((k % 8) as f32) - 3.5f32) * 0.24f32
+            m.m[13] = (((k / 8) as f32) - 3.5f32) * 0.24f32
+            dev.set_uniform_mat4(csh, loc_mvp, m)
+            dev.bind_vertex_buffer(ch_vbos[k], 0usize)
+            dev.bind_index_buffer(ch_ebos[k], IndexType.U32, 0usize)
+            dev.draw_indexed(ch_idx, 0)
+            k += 1
+        win.swap_buffers()
+        if(f >= 60):
+            unsafe:
+                *(samples.add((f - 60) as usize)) = monotonic_ns() - t0
+        f += 1
+    report_stats("BM-10_synth_64chunks", samples, 300, 0u64, 64)
+
+    Rusage ru = Rusage(ru_utime: Timeval(tv_sec: 0i64, tv_usec: 0i64), ru_stime: Timeval(tv_sec: 0i64, tv_usec: 0i64), ru_maxrss: 0i64, pad: [0i64; 13])
+    unsafe:
+        getrusage(0, addr_of_mut(ru))
+    f64 rss_mib = (ru.ru_maxrss as f64) / 1024.0
+    f64 ut = (ru.ru_utime.tv_sec as f64) + (ru.ru_utime.tv_usec as f64) / 1000000.0
+    f64 st_s = (ru.ru_stime.tv_sec as f64) + (ru.ru_stime.tv_usec as f64) / 1000000.0
+    output("Peak RSS: {rss_mib} MiB | CPU user: {ut}s | CPU sys: {st_s}s")
+
+    timer.close()
+    unsafe:
+        free(samples as *mut u8)
+    dev.close()
+    win.close()
+    return 0

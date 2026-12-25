@@ -1,0 +1,375 @@
+// Tier 4 real OpenGL 3.3+ Core integration tests for Phase 2:
+//   - BackendCaps probing & GPU renderer disclosure
+//   - Buffer create/update/bounds-reject/destroy/double-destroy/stale-ABA-reject
+//   - Shader refcount while pipeline is alive
+//   - Shadowed GlState cache (0 redundant binds)
+//   - Offscreen FBO completeness + RGBA8 odd-width texture (UNPACK_ALIGNMENT = 1)
+//   - Textured quad UV orientation pixel check
+//   - Depth-tested indexed cube occlusion pixel check (near face hides far face!)
+//   - Deterministic teardown verifying live_* == 0 (zero leaked GL resources)
+
+import artha.core.option
+import artha.gfx.error
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+import artha.gfx.math.camera
+import artha.gfx.platform.key
+import artha.gfx.platform
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.core.caps
+import artha.gfx.backend.gl
+import artha.gfx.backend.gl.gl_ffi
+import artha.gfx.render.mesh
+import artha.gfx.render.material
+import artha.gfx.render
+
+extern "C":
+    fn i32 puts(*const u8 s)
+
+fn i32 abs_i32(i32 x):
+    if(x < 0):
+        return -x
+    return x
+
+fn i32 main():
+    WindowDesc wdesc = WindowDesc.create(512, 512, "ArthaGFX Phase 2 Test")
+    wdesc.debug_context = true
+    wdesc.vsync = false
+    WindowOpenResult wres = Window.open(wdesc)
+    if(!wres.ok):
+        output("FAIL: window open: {wres.error.message()}")
+        return 1
+    Window win = wres.take_window()
+
+    GlDeviceCreateMeta dmeta = GlDevice.init_for_window(win, true)
+    if(!dmeta.ok):
+        output("FAIL: GlDevice init: {dmeta.error.message()}")
+        win.close()
+        return 2
+    GlDevice dev = GlDevice.from_meta(dmeta)
+    unsafe:
+        puts(agfx_gl_get_string_ascii(GL_RENDERER))
+        puts(agfx_gl_get_string_ascii(GL_VERSION))
+    output("INFO: caps major={dev.caps.major}.{dev.caps.minor} dsa={dev.caps.has_dsa} ssbo={dev.caps.has_ssbo} aniso={dev.caps.has_anisotropy} ubo_align={dev.caps.ubo_offset_align}")
+
+    // 1. Buffer bounds, double-destroy, and stale ABA handle rejection
+    u8[16] buf_data = [42u8; 16]
+    BufferHandle b1 = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Dynamic, 16usize), buf_data.as_ptr(), 16usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                b1 = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                output("FAIL: create_buffer")
+                dev.close()
+                win.close()
+                return 3
+    // Out-of-bounds update must fail
+    GfxError oob_err = GfxError.none()
+    unsafe:
+        oob_err = dev.update_buffer_raw(b1, 12usize, buf_data.as_ptr(), 8usize)
+    if(oob_err.code != GfxErrorCode.BufferOutOfBounds):
+        output("FAIL: expected BufferOutOfBounds")
+        dev.close()
+        win.close()
+        return 4
+    // Valid update + destroy + double-destroy reject
+    unsafe:
+        if(!dev.update_buffer_raw(b1, 4usize, buf_data.as_ptr(), 8usize).is_ok()):
+            output("FAIL: valid update_buffer")
+            dev.close()
+            win.close()
+            return 5
+    if(!dev.destroy_buffer(b1).is_ok()):
+        output("FAIL: first destroy_buffer")
+        dev.close()
+        win.close()
+        return 6
+    if(dev.destroy_buffer(b1).code != GfxErrorCode.InvalidHandle):
+        output("FAIL: double destroy_buffer did not reject")
+        dev.close()
+        win.close()
+        return 7
+    // Reallocate same slot -> stale handle b1 must still be rejected (ABA safety!)
+    BufferHandle b2 = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 16usize), buf_data.as_ptr(), 16usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                b2 = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                output("FAIL: realloc buffer")
+                dev.close()
+                win.close()
+                return 8
+    if(b2.slot != b1.slot or b2.meta == b1.meta):
+        output("FAIL: slot reuse / gen bump broken")
+        dev.close()
+        win.close()
+        return 9
+    if(dev.destroy_buffer(b1).code != GfxErrorCode.InvalidHandle):
+        output("FAIL: stale ABA handle was accepted!")
+        dev.close()
+        win.close()
+        return 10
+    dev.destroy_buffer(b2)
+
+    // 2. Shader refcount test + offscreen FBO (128x128 color + depth32f)
+    str quad_vert = "#version 330 core\nlayout(location = 0) in vec2 aPos;\nlayout(location = 1) in vec2 aUV;\nout vec2 vUV;\nvoid main() {{\n    vUV = aUV;\n    gl_Position = vec4(aPos, 0.0, 1.0);\n}}\n"
+    str quad_frag = "#version 330 core\nin vec2 vUV;\nuniform sampler2D uTex;\nout vec4 FragColor;\nvoid main() {{\n    FragColor = texture(uTex, vUV);\n}}\n"
+    ShaderHandle qsh = ShaderHandle.invalid()
+    match(dev.create_shader(quad_vert, quad_frag)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            qsh = h
+        case Result::[ShaderHandle, GfxError].Err(_e):
+            output("FAIL: quad shader compile")
+            dev.close()
+            win.close()
+            return 11
+    VertexLayout qly = VertexLayout.empty(16)
+    qly = qly.with_attr(0u32, VertexFormat.Float2, 0u32, 0u32)
+    qly = qly.with_attr(1u32, VertexFormat.Float2, 8u32, 0u32)
+    PipelineHandle qpipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc(shader: qsh, layout: qly, topology: Topology.Triangles, depth_test: false, depth_write: false, depth_func: CompareFunc.Less, cull_mode: CullMode.None, blend_mode: BlendMode.Opaque))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            qpipe = h
+        case Result::[PipelineHandle, GfxError].Err(_e):
+            output("FAIL: quad pipeline create")
+            dev.close()
+            win.close()
+            return 12
+    // Destroying shader while pipeline lives: handle invalid immediately, GL program kept until pipeline destroyed!
+    if(!dev.destroy_shader(qsh).is_ok()):
+        output("FAIL: destroy_shader with live pipeline")
+        dev.close()
+        win.close()
+        return 13
+    if(dev.pools.valid_shader(qsh)):
+        output("FAIL: destroyed shader handle still valid")
+        dev.close()
+        win.close()
+        return 14
+    if(dev.pools.live_shaders != 1u64):
+        output("FAIL: shader deleted prematurely while pipeline still alive")
+        dev.close()
+        win.close()
+        return 15
+
+    // Create offscreen 128x128 color + depth FBO
+    TextureHandle color_tex = TextureHandle.invalid()
+    TextureHandle depth_tex = TextureHandle.invalid()
+    unsafe:
+        match(dev.create_texture_raw(TextureDesc.rgba8(128, 128, false), 0 as *const u8, 0usize)):
+            case Result::[TextureHandle, GfxError].Ok(h):
+                color_tex = h
+            case Result::[TextureHandle, GfxError].Err(_e):
+                output("FAIL: color tex")
+                dev.close()
+                win.close()
+                return 16
+        match(dev.create_texture_raw(TextureDesc.depth32f(128, 128), 0 as *const u8, 0usize)):
+            case Result::[TextureHandle, GfxError].Ok(h):
+                depth_tex = h
+            case Result::[TextureHandle, GfxError].Err(_e):
+                output("FAIL: depth tex")
+                dev.close()
+                win.close()
+                return 17
+    FramebufferHandle fbo = FramebufferHandle.invalid()
+    match(dev.create_framebuffer(FramebufferDesc(color_tex: color_tex, depth_tex: depth_tex))):
+        case Result::[FramebufferHandle, GfxError].Ok(h):
+            fbo = h
+        case Result::[FramebufferHandle, GfxError].Err(_e):
+            output("FAIL: offscreen FBO incomplete")
+            dev.close()
+            win.close()
+            return 18
+
+    // 3. Textured quad UV orientation test (2x2 RGBA8: bottom-left=RED, bottom-right=GREEN, top-left=BLUE, top-right=YELLOW)
+    u8[16] tex2x2 = [
+        255u8,   0u8,   0u8, 255u8,
+          0u8, 255u8,   0u8, 255u8,
+          0u8,   0u8, 255u8, 255u8,
+        255u8, 255u8,   0u8, 255u8
+    ]
+    TextureHandle t2 = TextureHandle.invalid()
+    unsafe:
+        match(dev.create_texture_raw(TextureDesc.rgba8(2, 2, false), tex2x2.as_ptr(), 16usize)):
+            case Result::[TextureHandle, GfxError].Ok(h):
+                t2 = h
+            case Result::[TextureHandle, GfxError].Err(_e):
+                output("FAIL: t2 create")
+                dev.close()
+                win.close()
+                return 19
+    SamplerHandle nearest = SamplerHandle.invalid()
+    match(dev.create_sampler(SamplerDesc.nearest_clamp())):
+        case Result::[SamplerHandle, GfxError].Ok(h):
+            nearest = h
+        case Result::[SamplerHandle, GfxError].Err(_e):
+            output("FAIL: nearest sampler")
+            dev.close()
+            win.close()
+            return 20
+
+    f32[24] qverts = [
+        -1.0f32, -1.0f32, 0.0f32, 0.0f32,
+         1.0f32, -1.0f32, 1.0f32, 0.0f32,
+         1.0f32,  1.0f32, 1.0f32, 1.0f32,
+        -1.0f32, -1.0f32, 0.0f32, 0.0f32,
+         1.0f32,  1.0f32, 1.0f32, 1.0f32,
+        -1.0f32,  1.0f32, 0.0f32, 1.0f32
+    ]
+    BufferHandle qvbo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 96usize), qverts.as_ptr() as *const u8, 96usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                qvbo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                output("FAIL: qvbo")
+                dev.close()
+                win.close()
+                return 21
+
+    dev.reset_frame_stats()
+    dev.begin_pass(RenderPassDesc.offscreen(fbo, 128, 128, Color.black(), true))
+    dev.bind_pipeline(qpipe)
+    // Redundant bind MUST NOT increment state_changes_pipeline!
+    dev.bind_pipeline(qpipe)
+    if(dev.stats.state_changes_pipeline != 1u64):
+        output("FAIL: state cache did not filter redundant bind_pipeline")
+        dev.close()
+        win.close()
+        return 22
+    dev.bind_texture(0u32, t2, nearest)
+    dev.bind_texture(0u32, t2, nearest)
+    if(dev.stats.state_changes_texture != 1u64):
+        output("FAIL: state cache did not filter redundant bind_texture")
+        dev.close()
+        win.close()
+        return 23
+    dev.bind_vertex_buffer(qvbo, 0usize)
+    dev.draw(6u32, 0u32)
+    unsafe:
+        agfx_gl_finish()
+
+    u8[4] p_bl = [0u8; 4]
+    u8[4] p_tr = [0u8; 4]
+    unsafe:
+        agfx_gl_pixel_storei(GL_PACK_ALIGNMENT, 1)
+        agfx_gl_read_pixels(16, 16, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p_bl.as_mut_ptr())
+        agfx_gl_read_pixels(112, 112, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p_tr.as_mut_ptr())
+    output("INFO: UV quad BL=({p_bl[0]},{p_bl[1]},{p_bl[2]}) TR=({p_tr[0]},{p_tr[1]},{p_tr[2]})")
+    if(p_bl[0] < 240u8 or p_bl[1] > 15u8 or p_tr[0] < 240u8 or p_tr[1] < 240u8 or p_tr[2] > 15u8):
+        output("FAIL: textured quad UV orientation mismatch")
+        dev.close()
+        win.close()
+        return 24
+
+    // Destroy quad pipeline -> deferred refcounted shader MUST now delete!
+    dev.destroy_pipeline(qpipe)
+    if(dev.pools.live_shaders != 0u64):
+        output("FAIL: deferred shader did not release when last pipeline destroyed")
+        dev.close()
+        win.close()
+        return 25
+
+    // 4. Depth-tested indexed cube occlusion test (front face = RED, back face = BLUE)
+    str cvert = "#version 330 core\nlayout(location = 0) in vec3 aPos;\nlayout(location = 1) in vec3 aNormal;\nlayout(location = 2) in vec2 aUV;\nuniform mat4 uMVP;\nout vec3 vNormal;\nvoid main() {{\n    vNormal = aNormal;\n    gl_Position = uMVP * vec4(aPos, 1.0);\n}}\n"
+    str cfrag = "#version 330 core\nin vec3 vNormal;\nout vec4 FragColor;\nvoid main() {{\n    FragColor = vec4(max(vNormal.z, 0.0), max(vNormal.y, 0.0), max(-vNormal.z, 0.0), 1.0);\n}}\n"
+    ShaderHandle csh = ShaderHandle.invalid()
+    match(dev.create_shader(cvert, cfrag)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            csh = h
+        case Result::[ShaderHandle, GfxError].Err(_e):
+            output("FAIL: cube shader")
+            dev.close()
+            win.close()
+            return 26
+    PipelineHandle cpipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc.standard_3d(csh, VertexLayout.p3n3u2()))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            cpipe = h
+        case Result::[PipelineHandle, GfxError].Err(_e):
+            output("FAIL: cube pipeline")
+            dev.close()
+            win.close()
+            return 27
+
+    VertexP3N3U2 zv = VertexP3N3U2(pos: Vec3.zero(), normal: Vec3.unit_z(), uv: Vec2.zero())
+    VertexP3N3U2[24] cverts = [zv; 24]
+    fill_cube_vertices(cverts)
+    u16[36] cidx = [0u16; 36]
+    fill_cube_indices(cidx)
+    BufferHandle cvbo = BufferHandle.invalid()
+    BufferHandle cebo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 768usize), cverts.as_ptr() as *const u8, 768usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                cvbo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                output("FAIL: cvbo")
+                dev.close()
+                win.close()
+                return 28
+        match(dev.create_buffer_raw(BufferDesc.index(BufferUsage.Static, 72usize), cidx.as_ptr() as *const u8, 72usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                cebo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                output("FAIL: cebo")
+                dev.close()
+                win.close()
+                return 29
+
+    // Camera directly along +Z looking at origin -> front +Z face (RED) must occlude back -Z face (BLUE)!
+    Mat4 mvp = perspective_gl_rh(deg_to_rad(60.0f32), 1.0f32, 0.1f32, 100.0f32).mul(look_at_rh(Vec3.new(0.0f32, 0.0f32, 2.5f32), Vec3.zero(), Vec3.unit_y()))
+    i32 loc_mvp = dev.get_uniform_location(csh, "uMVP")
+    dev.begin_pass(RenderPassDesc.offscreen(fbo, 128, 128, Color.dark_slate(), true))
+    dev.bind_pipeline(cpipe)
+    dev.set_uniform_mat4(csh, loc_mvp, mvp)
+    dev.bind_vertex_buffer(cvbo, 0usize)
+    dev.bind_index_buffer(cebo, IndexType.U16, 0usize)
+    dev.draw_indexed(36u32, 0)
+    unsafe:
+        agfx_gl_finish()
+
+    u8[4] p_cube = [0u8; 4]
+    unsafe:
+        agfx_gl_read_pixels(64, 64, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p_cube.as_mut_ptr())
+    output("INFO: Cube center=({p_cube[0]},{p_cube[1]},{p_cube[2]},{p_cube[3]})")
+    if(p_cube[0] < 240u8 or p_cube[2] > 15u8):
+        output("FAIL: cube depth/cull occlusion incorrect (expected red +Z front face)")
+        dev.close()
+        win.close()
+        return 30
+
+    // 5. Odd-width RGB8 texture upload check (verifies GL_UNPACK_ALIGNMENT = 1)
+    u8[27] odd_rgb = [200u8; 27]
+    TextureHandle odd_tex = TextureHandle.invalid()
+    unsafe:
+        match(dev.create_texture_raw(TextureDesc(width: 3, height: 3, format: TextureFormat.RGB8, generate_mipmaps: false), odd_rgb.as_ptr(), 27usize)):
+            case Result::[TextureHandle, GfxError].Ok(h):
+                odd_tex = h
+            case Result::[TextureHandle, GfxError].Err(_e):
+                output("FAIL: odd-width RGB8 texture")
+                dev.close()
+                win.close()
+                return 31
+
+    u32 gl_err = dev.drain_errors()
+    if(gl_err != GL_NO_ERROR):
+        output("FAIL: unexpected GL error {gl_err}")
+        dev.close()
+        win.close()
+        return 32
+
+    // 6. Bulk sweep close verifies zero leaked objects
+    dev.close()
+    if(dev.pools.total_live() != 0u64):
+        output("FAIL: live resources remain after device.close()")
+        win.close()
+        return 33
+    win.close()
+    output("PASS: Phase 2 real OpenGL 3.3+ integration tests succeeded (0 GL errors, 0 leaks)")
+    return 0

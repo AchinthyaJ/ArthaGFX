@@ -1,0 +1,84 @@
+// Phase 1 exit-gate example 02: First RGB triangle on OpenGL 3.3 Core Profile.
+
+import artha.core.option
+import artha.gfx.error
+import artha.gfx.platform.key
+import artha.gfx.platform
+import artha.gfx.backend.gl
+import artha.gfx.backend.gl.gl_ffi
+
+fn i32 main():
+    WindowDesc desc = WindowDesc.create(1280, 720, "ArthaGFX — First Triangle")
+    desc.debug_context = true
+    WindowOpenResult wres = Window.open(desc)
+    if(!wres.ok):
+        output("Failed to open window: {wres.error.message()}")
+        return 1
+    Window win = wres.take_window()
+
+    GlLoadResult gres = GlContext.load(win, true)
+    if(!gres.ok):
+        output("Failed to load OpenGL: {gres.error.message()}")
+        win.close()
+        return 2
+    GlContext gl = gres.ctx
+    output("OpenGL {gl.info.major}.{gl.info.minor} Core loaded")
+
+    str vert_src = "#version 330 core\nlayout(location = 0) in vec2 aPos;\nlayout(location = 1) in vec3 aColor;\nout vec3 vColor;\nvoid main() {{\n    vColor = aColor;\n    gl_Position = vec4(aPos, 0.0, 1.0);\n}}\n"
+    str frag_src = "#version 330 core\nin vec3 vColor;\nout vec4 FragColor;\nvoid main() {{\n    FragColor = vec4(vColor, 1.0);\n}}\n"
+
+    Result[u32, GfxError] pres = gl.create_program_vf(vert_src, frag_src)
+    u32 program = 0u32
+    match(pres):
+        case Result::[u32, GfxError].Ok(id):
+            program = id
+        case Result::[u32, GfxError].Err(e):
+            output("Shader error: {e.message()}")
+            win.close()
+            return 3
+
+    // 3 vertices * (x, y, r, g, b) = 15 f32 (60 bytes)
+    f32[15] verts = [
+         0.0f32,  0.6f32, 1.0f32, 0.15f32, 0.2f32,
+        -0.6f32, -0.5f32, 0.15f32, 0.9f32, 0.35f32,
+         0.6f32, -0.5f32, 0.2f32, 0.45f32, 1.0f32
+    ]
+
+    u32 vao = 0u32
+    u32 vbo = 0u32
+    unsafe:
+        agfx_gl_gen_vertex_arrays(1, addr_of_mut(vao))
+        agfx_gl_bind_vertex_array(vao)
+        agfx_gl_gen_buffers(1, addr_of_mut(vbo))
+        agfx_gl_bind_buffer(GL_ARRAY_BUFFER, vbo)
+        agfx_gl_buffer_data(GL_ARRAY_BUFFER, 60isize, verts.as_ptr() as *const u8, GL_STATIC_DRAW)
+        // location 0: vec2 position (stride = 20 bytes, offset = 0)
+        agfx_gl_enable_vertex_attrib_array(0u32)
+        agfx_gl_vertex_attrib_pointer(0u32, 2, GL_FLOAT, 0u8, 20, 0usize)
+        // location 1: vec3 color (stride = 20 bytes, offset = 8)
+        agfx_gl_enable_vertex_attrib_array(1u32)
+        agfx_gl_vertex_attrib_pointer(1u32, 3, GL_FLOAT, 0u8, 20, 8usize)
+
+    while(win.is_open()):
+        win.poll_events()
+        if(win.key_down(KEY_ESCAPE)):
+            win.request_close()
+        Extent2u fb = win.framebuffer_size()
+        if(fb.width > 0u32 and fb.height > 0u32):
+            gl.set_viewport(0, 0, fb.width as i32, fb.height as i32)
+            gl.clear_color(0.06f32, 0.08f32, 0.12f32, 1.0f32)
+            unsafe:
+                agfx_gl_use_program(program)
+                agfx_gl_bind_vertex_array(vao)
+                agfx_gl_draw_arrays(GL_TRIANGLES, 0, 3)
+        win.swap_buffers()
+
+    // Explicit deterministic GPU cleanup before destroying the GL context
+    unsafe:
+        agfx_gl_use_program(0u32)
+        agfx_gl_bind_vertex_array(0u32)
+        agfx_gl_delete_program(program)
+        agfx_gl_delete_buffers(1, addr_of(vbo))
+        agfx_gl_delete_vertex_arrays(1, addr_of(vao))
+    win.close()
+    return 0

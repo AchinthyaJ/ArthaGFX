@@ -1,0 +1,117 @@
+// Typed 8-byte generation-checked GPU resource handles (RESOURCES.md, ADR-GFX-007).
+// All handles are Copy, #[repr(C)], pointer-free, and fit in one 64-bit register.
+//
+// meta layout:
+//   bits 31..24 = device_id (1..255)
+//   bits 23..0  = generation (1..0x00FFFFFF; slot retires permanently on overflow)
+// meta == 0 is always the invalid sentinel.
+
+pub const u32 MAX_HANDLE_GEN = 0x00FFFFFFu32
+pub const u32 DEFAULT_FBO_SENTINEL = 0xFFFFFFFFu32
+
+pub fn u32 pack_meta(u8 device_id, u32 gen):
+    if(device_id == 0u8 or gen == 0u32 or gen > MAX_HANDLE_GEN):
+        return 0u32
+    return ((device_id as u32) << 24u32) | (gen & MAX_HANDLE_GEN)
+
+pub fn u8 meta_device_id(u32 meta):
+    return ((meta >> 24u32) & 0xFFu32) as u8
+
+pub fn u32 meta_gen(u32 meta):
+    return meta & MAX_HANDLE_GEN
+
+#[repr(C)]
+pub struct BufferHandle:
+    pub u32 slot
+    pub u32 meta
+
+#[repr(C)]
+pub struct TextureHandle:
+    pub u32 slot
+    pub u32 meta
+
+#[repr(C)]
+pub struct SamplerHandle:
+    pub u32 slot
+    pub u32 meta
+
+#[repr(C)]
+pub struct ShaderHandle:
+    pub u32 slot
+    pub u32 meta
+
+#[repr(C)]
+pub struct PipelineHandle:
+    pub u32 slot
+    pub u32 meta
+
+#[repr(C)]
+pub struct FramebufferHandle:
+    pub u32 slot
+    pub u32 meta
+
+impl BufferHandle:
+    pub fn BufferHandle invalid():
+        return BufferHandle(slot: 0u32, meta: 0u32)
+
+    pub fn BufferHandle from_parts(u32 slot, u8 device_id, u32 gen):
+        return BufferHandle(slot: slot, meta: pack_meta(device_id, gen))
+
+    pub fn bool is_valid(self):
+        return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8
+
+impl TextureHandle:
+    pub fn TextureHandle invalid():
+        return TextureHandle(slot: 0u32, meta: 0u32)
+
+    pub fn TextureHandle from_parts(u32 slot, u8 device_id, u32 gen):
+        return TextureHandle(slot: slot, meta: pack_meta(device_id, gen))
+
+    pub fn bool is_valid(self):
+        return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8
+
+impl SamplerHandle:
+    pub fn SamplerHandle invalid():
+        return SamplerHandle(slot: 0u32, meta: 0u32)
+
+    pub fn SamplerHandle from_parts(u32 slot, u8 device_id, u32 gen):
+        return SamplerHandle(slot: slot, meta: pack_meta(device_id, gen))
+
+    pub fn bool is_valid(self):
+        return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8
+
+impl ShaderHandle:
+    pub fn ShaderHandle invalid():
+        return ShaderHandle(slot: 0u32, meta: 0u32)
+
+    pub fn ShaderHandle from_parts(u32 slot, u8 device_id, u32 gen):
+        return ShaderHandle(slot: slot, meta: pack_meta(device_id, gen))
+
+    pub fn bool is_valid(self):
+        return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8
+
+impl PipelineHandle:
+    pub fn PipelineHandle invalid():
+        return PipelineHandle(slot: 0u32, meta: 0u32)
+
+    pub fn PipelineHandle from_parts(u32 slot, u8 device_id, u32 gen):
+        return PipelineHandle(slot: slot, meta: pack_meta(device_id, gen))
+
+    pub fn bool is_valid(self):
+        return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8
+
+impl FramebufferHandle:
+    pub fn FramebufferHandle invalid():
+        return FramebufferHandle(slot: 0u32, meta: 0u32)
+
+    pub fn FramebufferHandle default_target():
+        return FramebufferHandle(slot: DEFAULT_FBO_SENTINEL, meta: DEFAULT_FBO_SENTINEL)
+
+    pub fn FramebufferHandle from_parts(u32 slot, u8 device_id, u32 gen):
+        return FramebufferHandle(slot: slot, meta: pack_meta(device_id, gen))
+
+    pub fn bool is_default(self):
+        return self.slot == DEFAULT_FBO_SENTINEL and self.meta == DEFAULT_FBO_SENTINEL
+
+    pub fn bool is_valid(self):
+        return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8

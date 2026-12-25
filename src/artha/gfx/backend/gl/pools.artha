@@ -1,0 +1,268 @@
+// Pure-Artha heap-backed slot/generation pools for OpenGL GPU resources.
+// Stores Copy POD slot structs behind raw pointers allocated with calloc and
+// deterministically freed in GlDevice.close(). Keeps GlDevice tiny (~200 bytes)
+// so compilation is fast and stack usage is minimal.
+// Reaching MAX_HANDLE_GEN (0x00FFFFFF) retires a slot permanently to prevent ABA.
+
+import artha.gfx.core.handles
+import artha.gfx.core.types
+
+extern "C":
+    pub fn *mut u8 calloc(usize nmemb, usize size)
+    pub fn free(*mut u8 ptr)
+
+pub const i32 MAX_BUFFERS = 256
+pub const i32 MAX_TEXTURES = 128
+pub const i32 MAX_SAMPLERS = 64
+pub const i32 MAX_SHADERS = 64
+pub const i32 MAX_PIPELINES = 64
+pub const i32 MAX_FRAMEBUFFERS = 32
+
+pub struct BufferSlot:
+    pub bool alive
+    pub bool retired
+    pub u32 gen
+    pub u32 gl_id
+    pub u32 gl_target
+    pub u32 gl_usage
+    pub usize size
+    pub *mut u8 mapped_ptr
+
+pub struct TextureSlot:
+    pub bool alive
+    pub bool retired
+    pub u32 gen
+    pub u32 gl_id
+    pub i32 width
+    pub i32 height
+    pub TextureFormat format
+    pub usize est_bytes
+
+pub struct SamplerSlot:
+    pub bool alive
+    pub bool retired
+    pub u32 gen
+    pub u32 gl_id
+
+pub struct ShaderSlot:
+    pub bool alive
+    pub bool handle_alive
+    pub bool retired
+    pub u32 gen
+    pub u32 gl_id
+    pub u32 ref_count
+
+pub struct PipelineSlot:
+    pub bool alive
+    pub bool retired
+    pub u32 gen
+    pub u32 vao
+    pub u32 shader_slot
+    pub u32 shader_gen
+    pub u32 gl_program
+    pub VertexLayout layout
+    pub Topology topology
+    pub bool depth_test
+    pub bool depth_write
+    pub CompareFunc depth_func
+    pub CullMode cull_mode
+    pub BlendMode blend_mode
+
+pub struct FramebufferSlot:
+    pub bool alive
+    pub bool retired
+    pub u32 gen
+    pub u32 gl_id
+
+pub fn u32 next_gen_or_retire(u32 current_gen, inout bool retired_out):
+    if(current_gen >= MAX_HANDLE_GEN):
+        retired_out = true
+        return MAX_HANDLE_GEN
+    retired_out = false
+    return current_gen + 1u32
+
+pub struct GlPools:
+    pub u8 device_id
+    pub *mut BufferSlot buffers
+    pub i32 buffers_hwm
+    pub *mut TextureSlot textures
+    pub i32 textures_hwm
+    pub *mut SamplerSlot samplers
+    pub i32 samplers_hwm
+    pub *mut ShaderSlot shaders
+    pub i32 shaders_hwm
+    pub *mut PipelineSlot pipelines
+    pub i32 pipelines_hwm
+    pub *mut FramebufferSlot framebuffers
+    pub i32 framebuffers_hwm
+    pub u64 live_buffers
+    pub u64 live_textures
+    pub u64 live_samplers
+    pub u64 live_shaders
+    pub u64 live_pipelines
+    pub u64 live_framebuffers
+    pub u64 total_created_buffers
+    pub u64 total_destroyed_buffers
+    pub u64 est_buffer_bytes
+    pub u64 est_texture_bytes
+
+impl GlPools:
+    pub fn GlPools new(u8 device_id):
+        unsafe:
+            *mut BufferSlot bufs = calloc(MAX_BUFFERS as usize, size_of::[BufferSlot]()) as *mut BufferSlot
+            *mut TextureSlot texs = calloc(MAX_TEXTURES as usize, size_of::[TextureSlot]()) as *mut TextureSlot
+            *mut SamplerSlot samps = calloc(MAX_SAMPLERS as usize, size_of::[SamplerSlot]()) as *mut SamplerSlot
+            *mut ShaderSlot shs = calloc(MAX_SHADERS as usize, size_of::[ShaderSlot]()) as *mut ShaderSlot
+            *mut PipelineSlot pipes = calloc(MAX_PIPELINES as usize, size_of::[PipelineSlot]()) as *mut PipelineSlot
+            *mut FramebufferSlot fbos = calloc(MAX_FRAMEBUFFERS as usize, size_of::[FramebufferSlot]()) as *mut FramebufferSlot
+            return GlPools(
+                device_id: device_id,
+                buffers: bufs,
+                buffers_hwm: 0,
+                textures: texs,
+                textures_hwm: 0,
+                samplers: samps,
+                samplers_hwm: 0,
+                shaders: shs,
+                shaders_hwm: 0,
+                pipelines: pipes,
+                pipelines_hwm: 0,
+                framebuffers: fbos,
+                framebuffers_hwm: 0,
+                live_buffers: 0u64,
+                live_textures: 0u64,
+                live_samplers: 0u64,
+                live_shaders: 0u64,
+                live_pipelines: 0u64,
+                live_framebuffers: 0u64,
+                total_created_buffers: 0u64,
+                total_destroyed_buffers: 0u64,
+                est_buffer_bytes: 0u64,
+                est_texture_bytes: 0u64
+            )
+
+    pub fn free_backing(inout self):
+        unsafe:
+            if(!self.buffers.is_null()):
+                free(self.buffers as *mut u8)
+                self.buffers = 0 as *mut BufferSlot
+            if(!self.textures.is_null()):
+                free(self.textures as *mut u8)
+                self.textures = 0 as *mut TextureSlot
+            if(!self.samplers.is_null()):
+                free(self.samplers as *mut u8)
+                self.samplers = 0 as *mut SamplerSlot
+            if(!self.shaders.is_null()):
+                free(self.shaders as *mut u8)
+                self.shaders = 0 as *mut ShaderSlot
+            if(!self.pipelines.is_null()):
+                free(self.pipelines as *mut u8)
+                self.pipelines = 0 as *mut PipelineSlot
+            if(!self.framebuffers.is_null()):
+                free(self.framebuffers as *mut u8)
+                self.framebuffers = 0 as *mut FramebufferSlot
+
+    pub fn BufferSlot get_buffer(self, i32 idx):
+        unsafe:
+            return *(self.buffers.add(idx as usize))
+
+    pub fn set_buffer(inout self, i32 idx, BufferSlot s):
+        unsafe:
+            *(self.buffers.add(idx as usize)) = s
+
+    pub fn TextureSlot get_texture(self, i32 idx):
+        unsafe:
+            return *(self.textures.add(idx as usize))
+
+    pub fn set_texture(inout self, i32 idx, TextureSlot s):
+        unsafe:
+            *(self.textures.add(idx as usize)) = s
+
+    pub fn SamplerSlot get_sampler(self, i32 idx):
+        unsafe:
+            return *(self.samplers.add(idx as usize))
+
+    pub fn set_sampler(inout self, i32 idx, SamplerSlot s):
+        unsafe:
+            *(self.samplers.add(idx as usize)) = s
+
+    pub fn ShaderSlot get_shader(self, i32 idx):
+        unsafe:
+            return *(self.shaders.add(idx as usize))
+
+    pub fn set_shader(inout self, i32 idx, ShaderSlot s):
+        unsafe:
+            *(self.shaders.add(idx as usize)) = s
+
+    pub fn PipelineSlot get_pipeline(self, i32 idx):
+        unsafe:
+            return *(self.pipelines.add(idx as usize))
+
+    pub fn set_pipeline(inout self, i32 idx, PipelineSlot s):
+        unsafe:
+            *(self.pipelines.add(idx as usize)) = s
+
+    pub fn FramebufferSlot get_framebuffer(self, i32 idx):
+        unsafe:
+            return *(self.framebuffers.add(idx as usize))
+
+    pub fn set_framebuffer(inout self, i32 idx, FramebufferSlot s):
+        unsafe:
+            *(self.framebuffers.add(idx as usize)) = s
+
+    pub fn bool valid_buffer(self, BufferHandle h):
+        if(self.buffers.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
+            return false
+        i32 idx = h.slot as i32
+        if(idx < 0 or idx >= self.buffers_hwm):
+            return false
+        BufferSlot s = self.get_buffer(idx)
+        return s.alive and s.gen == meta_gen(h.meta)
+
+    pub fn bool valid_texture(self, TextureHandle h):
+        if(self.textures.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
+            return false
+        i32 idx = h.slot as i32
+        if(idx < 0 or idx >= self.textures_hwm):
+            return false
+        TextureSlot s = self.get_texture(idx)
+        return s.alive and s.gen == meta_gen(h.meta)
+
+    pub fn bool valid_sampler(self, SamplerHandle h):
+        if(self.samplers.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
+            return false
+        i32 idx = h.slot as i32
+        if(idx < 0 or idx >= self.samplers_hwm):
+            return false
+        SamplerSlot s = self.get_sampler(idx)
+        return s.alive and s.gen == meta_gen(h.meta)
+
+    pub fn bool valid_shader(self, ShaderHandle h):
+        if(self.shaders.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
+            return false
+        i32 idx = h.slot as i32
+        if(idx < 0 or idx >= self.shaders_hwm):
+            return false
+        ShaderSlot s = self.get_shader(idx)
+        return s.alive and s.handle_alive and s.gen == meta_gen(h.meta)
+
+    pub fn bool valid_pipeline(self, PipelineHandle h):
+        if(self.pipelines.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
+            return false
+        i32 idx = h.slot as i32
+        if(idx < 0 or idx >= self.pipelines_hwm):
+            return false
+        PipelineSlot s = self.get_pipeline(idx)
+        return s.alive and s.gen == meta_gen(h.meta)
+
+    pub fn bool valid_framebuffer(self, FramebufferHandle h):
+        if(self.framebuffers.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
+            return false
+        i32 idx = h.slot as i32
+        if(idx < 0 or idx >= self.framebuffers_hwm):
+            return false
+        FramebufferSlot s = self.get_framebuffer(idx)
+        return s.alive and s.gen == meta_gen(h.meta)
+
+    pub fn u64 total_live(self):
+        return self.live_buffers + self.live_textures + self.live_samplers + self.live_shaders + self.live_pipelines + self.live_framebuffers

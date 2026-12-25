@@ -1,0 +1,71 @@
+// Right-handed view & projection matrices (OpenGL [-1,+1] and reserved Vulkan [0,+1]).
+
+import artha.gfx.math.libm
+import artha.gfx.math.vec
+import artha.gfx.math.mat
+
+pub fn Mat4 look_at_rh(Vec3 eye, Vec3 target, Vec3 up):
+    Vec3 f = target.sub(eye).normalize_or_zero()
+    Vec3 s = f.cross(up).normalize_or_zero()
+    Vec3 u = s.cross(f)
+
+    Mat4 r = Mat4.identity()
+    r.m[0] = s.x
+    r.m[4] = s.y
+    r.m[8] = s.z
+    r.m[1] = u.x
+    r.m[5] = u.y
+    r.m[9] = u.z
+    r.m[2] = -f.x
+    r.m[6] = -f.y
+    r.m[10] = -f.z
+    r.m[12] = -s.dot(eye)
+    r.m[13] = -u.dot(eye)
+    r.m[14] = f.dot(eye)
+    return r
+
+// OpenGL right-handed perspective, NDC Z in [-1, +1].
+pub fn Mat4 perspective_gl_rh(f32 fovy_rad, f32 aspect, f32 near_z, f32 far_z):
+    f32 f = 1.0f32 / tan_f32(fovy_rad * 0.5f32)
+    f32 nf = 1.0f32 / (near_z - far_z)
+    Mat4 r = Mat4.zero()
+    r.m[0] = f / aspect
+    r.m[5] = f
+    r.m[10] = (far_z + near_z) * nf
+    r.m[11] = -1.0f32
+    r.m[14] = (2.0f32 * far_z * near_z) * nf
+    return r
+
+// OpenGL right-handed orthographic, NDC Z in [-1, +1].
+pub fn Mat4 ortho_gl_rh(f32 left, f32 right, f32 bottom, f32 top, f32 near_z, f32 far_z):
+    Mat4 r = Mat4.identity()
+    r.m[0] = 2.0f32 / (right - left)
+    r.m[5] = 2.0f32 / (top - bottom)
+    r.m[10] = -2.0f32 / (far_z - near_z)
+    r.m[12] = -(right + left) / (right - left)
+    r.m[13] = -(top + bottom) / (top - bottom)
+    r.m[14] = -(far_z + near_z) / (far_z - near_z)
+    return r
+
+// Reserved Vulkan right-handed perspective, NDC Z in [0, +1].
+pub fn Mat4 perspective_vk_rh(f32 fovy_rad, f32 aspect, f32 near_z, f32 far_z):
+    f32 f = 1.0f32 / tan_f32(fovy_rad * 0.5f32)
+    f32 nf = 1.0f32 / (near_z - far_z)
+    Mat4 r = Mat4.zero()
+    r.m[0] = f / aspect
+    r.m[5] = f
+    r.m[10] = far_z * nf
+    r.m[11] = -1.0f32
+    r.m[14] = (far_z * near_z) * nf
+    return r
+
+// Reserved Vulkan right-handed orthographic, NDC Z in [0, +1].
+pub fn Mat4 ortho_vk_rh(f32 left, f32 right, f32 bottom, f32 top, f32 near_z, f32 far_z):
+    Mat4 r = Mat4.identity()
+    r.m[0] = 2.0f32 / (right - left)
+    r.m[5] = 2.0f32 / (top - bottom)
+    r.m[10] = -1.0f32 / (far_z - near_z)
+    r.m[12] = -(right + left) / (right - left)
+    r.m[13] = -(top + bottom) / (top - bottom)
+    r.m[14] = -near_z / (far_z - near_z)
+    return r
