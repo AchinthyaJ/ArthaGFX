@@ -227,3 +227,6 @@ ring.close(dev)
 - [docs/TESTING.md](docs/TESTING.md) — Unit, ABI, integration, and stress testing matrix
 - [docs/DECISIONS.md](docs/DECISIONS.md) — Architectural decision records
 - [docs/ROADMAP.md](docs/ROADMAP.md) — Milestone plan
+
+#Transparency
+This project uses AI
