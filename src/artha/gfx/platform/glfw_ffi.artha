@@ -18,6 +18,13 @@ pub struct RawWindowInfo:
     pub u32 ctx_gen
     pub i32 ok
 
+#[repr(C)]
+pub struct RawVideoMode:
+    pub i32 width
+    pub i32 height
+    pub i32 refresh_rate
+    pub i32 color_bits
+
 extern "C":
     pub fn *mut u8 malloc(usize size)
     pub fn free(*mut u8 ptr)
@@ -50,6 +57,14 @@ extern "C":
     pub fn agfx_win_set_vsync(u32 window_id, u32 ctx_gen, i32 enabled)
     pub fn agfx_win_set_title(u32 window_id, u32 ctx_gen, *const u8 title_utf8)
     pub fn agfx_win_set_cursor_mode(u32 window_id, u32 ctx_gen, i32 mode)
+    pub fn agfx_win_set_cursor_shape(u32 window_id, u32 ctx_gen, i32 shape)
+    pub fn i32 agfx_win_is_focused(u32 window_id, u32 ctx_gen)
+    pub fn i32 agfx_win_is_iconified(u32 window_id, u32 ctx_gen)
+    pub fn agfx_win_set_present_mode(u32 window_id, u32 ctx_gen, i32 mode)
+    pub fn agfx_clipboard_set(*const u8 text_utf8)
+    pub fn *const u8 agfx_clipboard_get()
+    pub fn i32 agfx_get_primary_video_mode(*mut RawVideoMode out_mode)
+    pub fn i32 agfx_get_monitor_count()
     pub fn i32 agfx_win_get_key(u32 window_id, u32 ctx_gen, i32 key)
     pub fn i32 agfx_win_get_mouse_button(u32 window_id, u32 ctx_gen, i32 button)
     pub fn i32 agfx_win_get_cursor_pos(u32 window_id, u32 ctx_gen, *mut f64 out_x, *mut f64 out_y)

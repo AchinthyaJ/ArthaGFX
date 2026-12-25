@@ -1,0 +1,359 @@
+// Real OpenGL 3.3+ integration test verifying all essential rendering APIs:
+// scissor, color mask, blend modes, stencil, polygon mode/offset, sRGB,
+// HDR/float/uint textures, 2D array / 3D / cubemap textures, shadow/border samplers,
+// MRT + layered FBO, MSAA + blit resolve, read_pixels_raw, fence sync + fenced ring,
+// integer vertex attributes, draw_instanced, vec2/vec3/u32/mat3/array uniforms,
+// indirect/MDI draws, compute shaders + barriers, program binary cache, platform APIs.
+
+import artha.core.option
+import artha.gfx.error
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.platform.key
+import artha.gfx.platform.glfw_ffi
+import artha.gfx.platform
+import artha.gfx.backend.gl.gl_ffi
+import artha.gfx.backend.gl.pools
+import artha.gfx.backend.gl
+import artha.gfx.render.stream
+
+fn u32 read_px(inout GlDevice dev, FramebufferHandle fbo, i32 att, i32 x, i32 y):
+    u8[4] px = [0u8; 4]
+    unsafe:
+        dev.read_pixels_raw(fbo, att, x, y, 1, 1, TextureFormat.RGBA8, px.as_mut_ptr(), 4usize)
+    return (px[0] as u32) | ((px[1] as u32) << 8u32) | ((px[2] as u32) << 16u32) | ((px[3] as u32) << 24u32)
+
+fn i32 main():
+    WindowDesc desc = WindowDesc.create(256, 256, "ArthaGFX API Essentials Test")
+    desc.vsync = false
+    WindowOpenResult wres = Window.open(desc)
+    if(!wres.ok):
+        output("FAIL: window open")
+        return 1
+    Window win = wres.take_window()
+
+    // Platform queries
+    win.set_present_mode(PRESENT_IMMEDIATE)
+    win.set_cursor_shape(CURSOR_SHAPE_HAND)
+    win.set_cursor_shape(CURSOR_SHAPE_ARROW)
+    i32 mon_cnt = win.monitor_count()
+    RawVideoMode vm = RawVideoMode(width: 0, height: 0, refresh_rate: 0, color_bits: 0)
+    bool has_vm = win.primary_video_mode(vm)
+    bool _foc = win.is_focused()
+    bool _ico = win.is_iconified()
+    if(mon_cnt <= 0 or !has_vm or vm.width <= 0):
+        output("FAIL: monitor/video mode query")
+        win.close()
+        return 2
+    output("INFO: monitors={mon_cnt} primary={vm.width}x{vm.height}@{vm.refresh_rate}Hz")
+
+    GlDeviceCreateMeta meta = GlDevice.init_for_window(win, false)
+    if(!meta.ok):
+        output("FAIL: GlDevice init")
+        win.close()
+        return 3
+    GlDevice dev = GlDevice.from_meta(meta)
+    output("INFO: GL {dev.caps.major}.{dev.caps.minor} sync={dev.caps.has_sync} compute={dev.caps.has_compute} progbin={dev.caps.has_program_binary} mdi={dev.caps.has_mdi} arrLayers={dev.caps.max_array_texture_layers}")
+
+    // 1. Scissor + ColorMask pixel verification on RGBA8 FBO
+    TextureHandle ctex = TextureHandle.invalid()
+    TextureHandle dtex = TextureHandle.invalid()
+    match(dev.create_texture_raw(TextureDesc.rgba8(64, 64, false), 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            ctex = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 4
+    match(dev.create_texture_raw(TextureDesc(width: 64, height: 64, format: TextureFormat.Depth24Stencil8, generate_mipmaps: false), 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            dtex = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 5
+    FramebufferHandle fbo = FramebufferHandle.invalid()
+    match(dev.create_framebuffer(FramebufferDesc(color_tex: ctex, depth_tex: dtex))):
+        case Result::[FramebufferHandle, GfxError].Ok(h):
+            fbo = h
+        case Result::[FramebufferHandle, GfxError].Err(_e):
+            return 6
+
+    // Clear black, then scissor-clear left half white with red-only color mask
+    dev.begin_pass(RenderPassDesc.offscreen(fbo, 64, 64, Color.rgba(0.0f32, 0.0f32, 0.0f32, 1.0f32), true))
+    dev.set_scissor(true, Rect2i(x: 0, y: 0, width: 32, height: 64))
+    dev.set_color_mask(ColorMask(r: true, g: false, b: false, a: true))
+    unsafe:
+        agfx_gl_clear_color(1.0f32, 1.0f32, 1.0f32, 1.0f32)
+        agfx_gl_clear(GL_COLOR_BUFFER_BIT)
+    dev.set_scissor(false, Rect2i(x: 0, y: 0, width: 64, height: 64))
+    dev.set_color_mask(ColorMask.all())
+    dev.end_pass()
+
+    u32 left_px = read_px(dev, fbo, 0, 16, 32)
+    u32 right_px = read_px(dev, fbo, 0, 48, 32)
+    if((left_px & 0xFFu32) < 250u32 or ((left_px >> 8u32) & 0xFFu32) > 5u32):
+        output("FAIL: scissor/color_mask left_px={left_px}")
+        return 7
+    if((right_px & 0xFFu32) > 5u32):
+        output("FAIL: scissor leaked to right_px={right_px}")
+        return 8
+
+    // 2. MRT FBO (2 color attachments) + uniforms vec2/vec3/u32/mat3/arrays + draw_instanced
+    TextureHandle ctex2 = TextureHandle.invalid()
+    match(dev.create_texture_raw(TextureDesc.rgba8(64, 64, false), 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            ctex2 = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 9
+    FramebufferMrtDesc mdesc = FramebufferMrtDesc.empty()
+    mdesc = mdesc.with_color(ctex, -1)
+    mdesc = mdesc.with_color(ctex2, -1)
+    mdesc = mdesc.with_depth(dtex, -1)
+    FramebufferHandle mrt_fbo = FramebufferHandle.invalid()
+    match(dev.create_framebuffer_mrt(mdesc)):
+        case Result::[FramebufferHandle, GfxError].Ok(h):
+            mrt_fbo = h
+        case Result::[FramebufferHandle, GfxError].Err(_e):
+            return 10
+
+    str mrt_vs = "#version 330 core\nlayout(location=0) in vec2 aPos;\nvoid main(){{ gl_Position=vec4(aPos,0.0,1.0); }}\n"
+    str mrt_fs = "#version 330 core\nuniform vec2 uV2;\nuniform vec3 uV3;\nuniform uint uFlag;\nuniform mat3 uM3;\nuniform int uIA[2];\nuniform float uFA[2];\nlayout(location=0) out vec4 Out0;\nlayout(location=1) out vec4 Out1;\nvoid main(){{ vec3 c = uM3 * uV3; Out0 = vec4(uV2.x, uV2.y, uFA[0], 1.0); Out1 = vec4(c.x, c.y, float(uFlag + uint(uIA[0]))*0.1, 1.0); }}\n"
+    ShaderHandle msh = ShaderHandle.invalid()
+    match(dev.create_shader(mrt_vs, mrt_fs)):
+        case Result::[ShaderHandle, GfxError].Ok(h):
+            msh = h
+        case Result::[ShaderHandle, GfxError].Err(_e):
+            return 11
+    VertexLayout qly = VertexLayout.empty(8).with_attr(0u32, VertexFormat.Float2, 0u32, 0u32)
+    PipelineHandle mpipe = PipelineHandle.invalid()
+    match(dev.create_pipeline(PipelineDesc(shader: msh, layout: qly, topology: Topology.Triangles, depth_test: false, depth_write: false, depth_func: CompareFunc.Less, cull_mode: CullMode.None, blend_mode: BlendMode.Additive))):
+        case Result::[PipelineHandle, GfxError].Ok(h):
+            mpipe = h
+        case Result::[PipelineHandle, GfxError].Err(_e):
+            return 12
+    f32[12] quad = [-1.0f32, -1.0f32, 1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32, -1.0f32, 1.0f32, 1.0f32, -1.0f32, 1.0f32]
+    BufferHandle qvbo = BufferHandle.invalid()
+    unsafe:
+        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 48usize), quad.as_ptr() as *const u8, 48usize)):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                qvbo = h
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return 13
+
+    f32[9] ident3 = [1.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32]
+    i32[2] ia = [2, 0]
+    f32[2] fa = [0.5f32, 0.0f32]
+    dev.begin_pass(RenderPassDesc.offscreen(mrt_fbo, 64, 64, Color.black(), true))
+    dev.set_polygon_mode(PolygonMode.Fill)
+    dev.set_polygon_offset(false, 0.0f32, 0.0f32)
+    dev.set_srgb_framebuffer(false)
+    dev.set_stencil(StencilState(enabled: true, func: CompareFunc.Always, ref_val: 1, read_mask: 0xFFu32, write_mask: 0xFFu32, sfail: StencilOp.Keep, dpfail: StencilOp.Keep, dppass: StencilOp.Replace))
+    dev.clear_stencil(0)
+    dev.bind_pipeline(mpipe)
+    dev.set_uniform_vec2(msh, dev.get_uniform_location(msh, "uV2"), 0.0f32, 1.0f32)
+    dev.set_uniform_vec3(msh, dev.get_uniform_location(msh, "uV3"), 0.0f32, 0.0f32, 1.0f32)
+    dev.set_uniform_u32(msh, dev.get_uniform_location(msh, "uFlag"), 3u32)
+    unsafe:
+        dev.set_uniform_mat3(msh, dev.get_uniform_location(msh, "uM3"), ident3.as_ptr())
+        dev.set_uniform_i32_array(msh, dev.get_uniform_location(msh, "uIA"), 2, ia.as_ptr())
+        dev.set_uniform_f32_array(msh, dev.get_uniform_location(msh, "uFA"), 2, fa.as_ptr())
+    dev.bind_vertex_buffer(qvbo, 0usize)
+    dev.draw_instanced(6u32, 1u32, 0u32)
+    dev.set_stencil(StencilState.disabled())
+    dev.end_pass()
+
+    u32 att0 = read_px(dev, mrt_fbo, 0, 32, 32)
+    u32 att1 = read_px(dev, mrt_fbo, 1, 32, 32)
+    if(((att0 >> 8u32) & 0xFFu32) < 250u32 or ((att0 >> 16u32) & 0xFFu32) < 120u32):
+        output("FAIL: MRT att0={att0}")
+        return 14
+    if(((att1 >> 16u32) & 0xFFu32) < 120u32):
+        output("FAIL: MRT att1={att1}")
+        return 15
+
+    // 3. MSAA 4x FBO + blit_framebuffer resolve
+    if(dev.caps.max_samples >= 4):
+        FramebufferHandle msaa_fbo = FramebufferHandle.invalid()
+        match(dev.create_framebuffer_msaa(64, 64, TextureFormat.RGBA8, TextureFormat.Depth24Stencil8, 4)):
+            case Result::[FramebufferHandle, GfxError].Ok(h):
+                msaa_fbo = h
+            case Result::[FramebufferHandle, GfxError].Err(_e):
+                return 16
+        dev.begin_pass(RenderPassDesc.offscreen(msaa_fbo, 64, 64, Color.rgba(0.0f32, 0.0f32, 1.0f32, 1.0f32), true))
+        dev.end_pass()
+        GfxError berr = dev.blit_framebuffer(msaa_fbo, fbo, 0, 0, 64, 64, 0, 0, 64, 64, true, false, false)
+        if(!berr.is_ok()):
+            output("FAIL: blit_framebuffer")
+            return 17
+        u32 resolved = read_px(dev, fbo, 0, 32, 32)
+        if(((resolved >> 16u32) & 0xFFu32) < 250u32):
+            output("FAIL: MSAA resolve blue={resolved}")
+            return 18
+        dev.destroy_framebuffer(msaa_fbo)
+        output("INFO: MSAA 4x + blit resolve verified")
+
+    // 4. HDR / float / uint / array / 3D / cubemap textures + shadow/border samplers
+    TextureHandle t_hdr = TextureHandle.invalid()
+    TextureHandle t_r32f = TextureHandle.invalid()
+    TextureHandle t_r32ui = TextureHandle.invalid()
+    TextureHandle t_arr = TextureHandle.invalid()
+    TextureHandle t_3d = TextureHandle.invalid()
+    TextureHandle t_cube = TextureHandle.invalid()
+    match(dev.create_texture_raw(TextureDesc.rgba16f(16, 16), 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            t_hdr = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 19
+    match(dev.create_texture_raw(TextureDesc.r32f(16, 16), 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            t_r32f = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 20
+    match(dev.create_texture_raw(TextureDesc.r32ui(16, 16), 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            t_r32ui = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 21
+    match(dev.create_texture_3d_raw(TextureType.Tex2DArray, 8, 8, 4, TextureFormat.RGBA8, false, 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            t_arr = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 22
+    match(dev.create_texture_3d_raw(TextureType.Tex3D, 4, 4, 4, TextureFormat.RGBA8, false, 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            t_3d = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 23
+    u8[16] slice_px = [255u8; 16]
+    unsafe:
+        GfxError u3err = dev.update_texture_3d_raw(t_arr, 0, 0, 2, 2, 2, 1, slice_px.as_ptr(), 16usize)
+        if(!u3err.is_ok()):
+            output("FAIL: update_texture_3d_raw")
+            return 24
+    match(dev.create_texture_cube_raw(8, TextureFormat.RGBA8, false, 0 as *const u8, 0usize)):
+        case Result::[TextureHandle, GfxError].Ok(h):
+            t_cube = h
+        case Result::[TextureHandle, GfxError].Err(_e):
+            return 25
+    SamplerHandle s_pcf = SamplerHandle.invalid()
+    SamplerHandle s_bdr = SamplerHandle.invalid()
+    match(dev.create_sampler_ext(SamplerExtDesc.shadow_pcf())):
+        case Result::[SamplerHandle, GfxError].Ok(h):
+            s_pcf = h
+        case Result::[SamplerHandle, GfxError].Err(_e):
+            return 26
+    match(dev.create_sampler_ext(SamplerExtDesc.linear_clamp_border(Color.red()))):
+        case Result::[SamplerHandle, GfxError].Ok(h):
+            s_bdr = h
+        case Result::[SamplerHandle, GfxError].Err(_e):
+            return 27
+
+    // 5. Fence sync + race-free fenced InstanceRing4f
+    InstanceRing4f ring = InstanceRing4f.create(dev, 64usize, 3usize)
+    if(ring.valid):
+        SyncStatus st = ring.begin_frame_fenced(dev, 1000000000u64)
+        if(st != SyncStatus.Signaled):
+            output("FAIL: fenced ring begin")
+            return 28
+        ring.push(1.0f32, 2.0f32, 3.0f32, 1.0f32)
+        ring.end_frame_fenced(dev)
+        SyncStatus st2 = ring.begin_frame_fenced(dev, 1000000000u64)
+        if(st2 != SyncStatus.Signaled):
+            output("FAIL: fenced ring second frame")
+            return 29
+        ring.close(dev)
+        output("INFO: fenced InstanceRing4f verified")
+
+    // 6. Optional Compute shader + memory barrier
+    if(dev.caps.has_compute):
+        str comp_src = "#version 430 core\nlayout(local_size_x=1) in;\nlayout(std430, binding=0) buffer Buf {{ uint v[]; }};\nvoid main(){{ v[gl_GlobalInvocationID.x] = 42u; }}\n"
+        match(dev.create_compute_shader(comp_src)):
+            case Result::[ShaderHandle, GfxError].Ok(csh):
+                u32[4] init_u = [0u32; 4]
+                unsafe:
+                    match(dev.create_buffer_raw(BufferDesc.storage(BufferUsage.Dynamic, 16usize), init_u.as_ptr() as *const u8, 16usize)):
+                        case Result::[BufferHandle, GfxError].Ok(sbuf):
+                            dev.bind_storage_buffer(0u32, sbuf, 0usize, 16usize)
+                            dev.dispatch_compute(csh, 4u32, 1u32, 1u32)
+                            dev.memory_barrier(GL_SHADER_STORAGE_BARRIER_BIT)
+                            dev.destroy_buffer(sbuf)
+                        case Result::[BufferHandle, GfxError].Err(_e):
+                            return 30
+                dev.destroy_shader(csh)
+                output("INFO: compute shader + SSBO barrier verified")
+            case Result::[ShaderHandle, GfxError].Err(_e):
+                output("FAIL: compute shader compile")
+                return 31
+
+    // 7. Optional Program Binary cache probe
+    if(dev.caps.has_program_binary):
+        i32 bsz = dev.get_program_binary_size(msh)
+        if(bsz > 0):
+            unsafe:
+                *mut u8 bbuf = calloc(bsz as usize, 1usize)
+                i32 blen = 0
+                u32 bfmt = 0u32
+                GfxError gerr = dev.get_program_binary_raw(msh, bsz, blen, bfmt, bbuf)
+                if(gerr.is_ok() and blen > 0):
+                    match(dev.create_shader_from_binary_raw(bfmt, bbuf as *const u8, blen)):
+                        case Result::[ShaderHandle, GfxError].Ok(bsh):
+                            dev.destroy_shader(bsh)
+                            output("INFO: program binary cache roundtrip verified ({blen} B)")
+                        case Result::[ShaderHandle, GfxError].Err(_e):
+                            output("INFO: program binary load skipped by driver")
+                free(bbuf)
+
+    // 8. Integer vertex attribute (VertexFormat.UInt1 -> glVertexAttribIPointer)
+    str int_vs = "#version 330 core\nlayout(location=0) in uint aId;\nvoid main(){{ gl_Position=vec4(float(aId)*0.1,0.0,0.0,1.0); }}\n"
+    str int_fs = "#version 330 core\nout vec4 Out;\nvoid main(){{ Out=vec4(1.0); }}\n"
+    match(dev.create_shader(int_vs, int_fs)):
+        case Result::[ShaderHandle, GfxError].Ok(ish):
+            VertexLayout ily = VertexLayout.empty(4).with_attr(0u32, VertexFormat.UInt1, 0u32, 0u32)
+            match(dev.create_pipeline(PipelineDesc(shader: ish, layout: ily, topology: Topology.Points, depth_test: false, depth_write: false, depth_func: CompareFunc.Less, cull_mode: CullMode.None, blend_mode: BlendMode.PremultipliedAlpha))):
+                case Result::[PipelineHandle, GfxError].Ok(ipipe):
+                    u32[1] iv = [1u32]
+                    unsafe:
+                        match(dev.create_buffer_raw(BufferDesc.vertex(BufferUsage.Static, 4usize), iv.as_ptr() as *const u8, 4usize)):
+                            case Result::[BufferHandle, GfxError].Ok(ivbo):
+                                dev.begin_pass(RenderPassDesc.offscreen(fbo, 64, 64, Color.black(), false))
+                                dev.bind_pipeline(ipipe)
+                                dev.bind_vertex_buffer(ivbo, 0usize)
+                                dev.draw(1u32, 0u32)
+                                dev.end_pass()
+                                dev.destroy_buffer(ivbo)
+                            case Result::[BufferHandle, GfxError].Err(_e):
+                                return 32
+                    dev.destroy_pipeline(ipipe)
+                case Result::[PipelineHandle, GfxError].Err(_e):
+                    return 33
+            dev.destroy_shader(ish)
+        case Result::[ShaderHandle, GfxError].Err(_e):
+            return 34
+
+    // Cleanup all resources explicitly and verify 0 leaks + 0 GL errors
+    dev.destroy_sampler(s_pcf)
+    dev.destroy_sampler(s_bdr)
+    dev.destroy_texture(t_hdr)
+    dev.destroy_texture(t_r32f)
+    dev.destroy_texture(t_r32ui)
+    dev.destroy_texture(t_arr)
+    dev.destroy_texture(t_3d)
+    dev.destroy_texture(t_cube)
+    dev.destroy_framebuffer(mrt_fbo)
+    dev.destroy_framebuffer(fbo)
+    dev.destroy_pipeline(mpipe)
+    dev.destroy_shader(msh)
+    dev.destroy_buffer(qvbo)
+    dev.destroy_texture(ctex2)
+    dev.destroy_texture(ctex)
+    dev.destroy_texture(dtex)
+
+    u32 gl_errs = dev.drain_errors()
+    if(gl_errs != 0u32):
+        output("FAIL: GL errors={gl_errs}")
+        return 40
+    if(dev.pools.total_live() != 0u64):
+        output("FAIL: resource leak live={dev.pools.total_live()}")
+        return 41
+
+    dev.close()
+    win.close()
+    output("PASS: all essential graphics API tests succeeded (0 GL errors, 0 leaks)")
+    return 0

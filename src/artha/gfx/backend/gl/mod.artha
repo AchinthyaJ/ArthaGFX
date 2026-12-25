@@ -23,6 +23,8 @@ fn u32 map_buffer_target(BufferTarget t):
             return GL_UNIFORM_BUFFER
         case BufferTarget.Storage:
             return GL_SHADER_STORAGE_BUFFER
+        case BufferTarget.DrawIndirect:
+            return GL_DRAW_INDIRECT_BUFFER
 
 fn u32 map_buffer_usage(BufferUsage u):
     match(u):
@@ -50,8 +52,40 @@ fn u32 map_compare(CompareFunc f):
             return GL_LEQUAL
         case CompareFunc.Greater:
             return GL_GREATER
+        case CompareFunc.GreaterEqual:
+            return GL_GEQUAL
+        case CompareFunc.Equal:
+            return GL_EQUAL
+        case CompareFunc.NotEqual:
+            return GL_NOTEQUAL
         case CompareFunc.Always:
             return GL_ALWAYS
+        case CompareFunc.Never:
+            return GL_NEVER
+
+fn u32 map_stencil_op(StencilOp op):
+    match(op):
+        case StencilOp.Keep:
+            return GL_KEEP
+        case StencilOp.Zero:
+            return GL_ZERO
+        case StencilOp.Replace:
+            return GL_REPLACE
+        case StencilOp.Incr:
+            return GL_INCR
+        case StencilOp.Decr:
+            return GL_DECR
+        case StencilOp.Invert:
+            return GL_INVERT
+
+fn u32 map_polygon_mode(PolygonMode m):
+    match(m):
+        case PolygonMode.Fill:
+            return GL_FILL_MODE
+        case PolygonMode.Line:
+            return GL_LINE_MODE
+        case PolygonMode.Point:
+            return GL_POINT_MODE
 
 fn u32 map_filter(FilterMode m):
     match(m):
@@ -70,6 +104,8 @@ fn u32 map_wrap(WrapMode m):
             return GL_MIRRORED_REPEAT
         case WrapMode.ClampToEdge:
             return GL_CLAMP_TO_EDGE
+        case WrapMode.ClampToBorder:
+            return GL_CLAMP_TO_BORDER
 
 fn u32 map_index_type(IndexType t):
     match(t):
@@ -90,6 +126,18 @@ fn i32 tex_bytes_per_pixel(TextureFormat f):
             return 2
         case TextureFormat.R8:
             return 1
+        case TextureFormat.RGBA16F:
+            return 8
+        case TextureFormat.RGBA32F:
+            return 16
+        case TextureFormat.R16F:
+            return 2
+        case TextureFormat.R32F:
+            return 4
+        case TextureFormat.RG16F:
+            return 4
+        case TextureFormat.R32UI:
+            return 4
         case TextureFormat.Depth24Stencil8:
             return 4
         case TextureFormat.Depth32F:
@@ -107,6 +155,18 @@ fn i32 tex_internal_format(TextureFormat f):
             return GL_RG8 as i32
         case TextureFormat.R8:
             return GL_R8 as i32
+        case TextureFormat.RGBA16F:
+            return GL_RGBA16F as i32
+        case TextureFormat.RGBA32F:
+            return GL_RGBA32F as i32
+        case TextureFormat.R16F:
+            return GL_R16F as i32
+        case TextureFormat.R32F:
+            return GL_R32F as i32
+        case TextureFormat.RG16F:
+            return GL_RG16F as i32
+        case TextureFormat.R32UI:
+            return GL_R32UI as i32
         case TextureFormat.Depth24Stencil8:
             return GL_DEPTH24_STENCIL8 as i32
         case TextureFormat.Depth32F:
@@ -124,6 +184,18 @@ fn u32 tex_data_format(TextureFormat f):
             return GL_RG
         case TextureFormat.R8:
             return GL_RED
+        case TextureFormat.RGBA16F:
+            return GL_RGBA
+        case TextureFormat.RGBA32F:
+            return GL_RGBA
+        case TextureFormat.R16F:
+            return GL_RED
+        case TextureFormat.R32F:
+            return GL_RED
+        case TextureFormat.RG16F:
+            return GL_RG
+        case TextureFormat.R32UI:
+            return GL_RED_INTEGER
         case TextureFormat.Depth24Stencil8:
             return GL_DEPTH_STENCIL
         case TextureFormat.Depth32F:
@@ -131,6 +203,18 @@ fn u32 tex_data_format(TextureFormat f):
 
 fn u32 tex_data_type(TextureFormat f):
     match(f):
+        case TextureFormat.RGBA16F:
+            return GL_FLOAT
+        case TextureFormat.RGBA32F:
+            return GL_FLOAT
+        case TextureFormat.R16F:
+            return GL_FLOAT
+        case TextureFormat.R32F:
+            return GL_FLOAT
+        case TextureFormat.RG16F:
+            return GL_FLOAT
+        case TextureFormat.R32UI:
+            return GL_UNSIGNED_INT
         case TextureFormat.Depth24Stencil8:
             return GL_UNSIGNED_INT_24_8
         case TextureFormat.Depth32F:
@@ -331,7 +415,7 @@ pub struct GlDeviceCreateMeta:
     pub BackendCaps caps
     pub GfxError error
 
-fn BackendCaps convert_caps(GlCapsRaw r):
+fn BackendCaps convert_caps(GlCapsRaw r, GlCapsExtRaw ext):
     return BackendCaps(
         major: r.major,
         minor: r.minor,
@@ -346,8 +430,15 @@ fn BackendCaps convert_caps(GlCapsRaw r):
         has_timer_query: r.has_timer_query != 0,
         has_anisotropy: r.has_anisotropy != 0,
         has_clip_control: r.has_clip_control != 0,
+        has_compute: ext.has_compute != 0,
+        has_program_binary: ext.has_program_binary != 0,
+        has_sync: ext.has_sync != 0,
+        has_draw_indirect: ext.has_draw_indirect != 0,
         max_texture_size: r.max_texture_size,
         max_texture_units: r.max_texture_units,
+        max_array_texture_layers: ext.max_array_texture_layers,
+        max_3d_texture_size: ext.max_3d_texture_size,
+        max_cube_map_texture_size: ext.max_cube_map_texture_size,
         max_ubo_size: r.max_ubo_size,
         max_ubo_bindings: r.max_ubo_bindings,
         ubo_offset_align: r.ubo_offset_align,
@@ -372,12 +463,17 @@ impl GlDevice:
             ubo_offset_align: 256, max_vertex_attribs: 0, max_color_attachments: 0,
             max_samples: 0, max_anisotropy: 1.0f32
         )
+        GlCapsExtRaw raw_ext = GlCapsExtRaw(
+            has_compute: 0, has_program_binary: 0, has_sync: 0, has_draw_indirect: 0,
+            max_array_texture_layers: 0, max_3d_texture_size: 0, max_cube_map_texture_size: 0
+        )
         unsafe:
             if(agfx_gl_load(win.window_id, win.ctx_gen, addr_of_mut(info)) == 0):
                 return GlDeviceCreateMeta(ok: false, window_id: 0u32, ctx_gen: 0u32, device_id: 0u8, caps: BackendCaps.empty(), error: GfxError.make(GfxErrorCode.GlLoaderFailed))
             if(enable_debug and info.has_khr_debug != 0):
                 agfx_gl_enable_debug(1)
             agfx_gl_query_caps(addr_of_mut(raw))
+            agfx_gl_query_caps_ext(addr_of_mut(raw_ext))
             u8 dev_id = agfx_next_device_id()
             if(dev_id == 0u8):
                 return GlDeviceCreateMeta(ok: false, window_id: 0u32, ctx_gen: 0u32, device_id: 0u8, caps: BackendCaps.empty(), error: GfxError.make(GfxErrorCode.OutOfMemory))
@@ -386,7 +482,7 @@ impl GlDevice:
                 window_id: win.window_id,
                 ctx_gen: win.ctx_gen,
                 device_id: dev_id,
-                caps: convert_caps(raw),
+                caps: convert_caps(raw, raw_ext),
                 error: GfxError.none()
             )
 
@@ -514,6 +610,17 @@ impl GlDevice:
         i32 i = 0
         while(i < MAX_FRAMEBUFFERS):
             FramebufferSlot s = self.pools.get_framebuffer(i)
+            if(!s.alive and !s.retired):
+                return i
+            i += 1
+        return -1
+
+    fn i32 find_free_sync_slot(self):
+        if(self.pools.syncs.is_null()):
+            return -1
+        i32 i = 0
+        while(i < MAX_SYNCS):
+            SyncSlot s = self.pools.get_sync(i)
             if(!s.alive and !s.retired):
                 return i
             i += 1
@@ -764,8 +871,8 @@ impl GlDevice:
             gen = 1u32
         GlPools pl = self.pools
         pl.set_texture(slot, TextureSlot(
-            alive: true, retired: false, gen: gen, gl_id: gl_id,
-            width: desc.width, height: desc.height, format: desc.format, est_bytes: expected
+            alive: true, retired: false, gen: gen, gl_id: gl_id, gl_target: GL_TEXTURE_2D,
+            width: desc.width, height: desc.height, depth: 1, format: desc.format, est_bytes: expected
         ))
         if(slot + 1 > pl.textures_hwm):
             pl.textures_hwm = slot + 1
@@ -777,6 +884,161 @@ impl GlDevice:
     pub fn Result[TextureHandle, GfxError] create_texture(inout self, TextureDesc desc, Slice[u8] pixels):
         unsafe:
             return self.create_texture_raw(desc, pixels.as_ptr(), pixels.length)
+
+    // 2D texture array or 3D volume texture (target = Tex2DArray or Tex3D).
+    pub fn Result[TextureHandle, GfxError] create_texture_3d_raw(inout self, TextureType kind, i32 width, i32 height, i32 depth, TextureFormat format, bool mipmaps, *const u8 pixels_ptr, usize pixels_len):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[TextureHandle, GfxError].Err(err)
+        u32 target = GL_TEXTURE_3D
+        match(kind):
+            case TextureType.Tex2DArray:
+                target = GL_TEXTURE_2D_ARRAY
+            case TextureType.Tex3D:
+                target = GL_TEXTURE_3D
+            default:
+                return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        if(width <= 0 or height <= 0 or depth <= 0):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        if(target == GL_TEXTURE_2D_ARRAY and depth > self.caps.max_array_texture_layers):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        if(target == GL_TEXTURE_3D and (width > self.caps.max_3d_texture_size or height > self.caps.max_3d_texture_size or depth > self.caps.max_3d_texture_size)):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        i32 bpp = tex_bytes_per_pixel(format)
+        usize expected = (width as usize) * (height as usize) * (depth as usize) * (bpp as usize)
+        if(pixels_len > 0usize and (pixels_ptr.is_null() or pixels_len != expected)):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.BufferOutOfBounds))
+        i32 slot = self.find_free_texture_slot()
+        if(slot < 0):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u32 gl_id = 0u32
+        unsafe:
+            agfx_gl_gen_textures(1, addr_of_mut(gl_id))
+            if(gl_id == 0u32):
+                return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+            agfx_gl_active_texture(GL_TEXTURE0)
+            agfx_gl_bind_texture(target, gl_id)
+            agfx_gl_pixel_storei(GL_UNPACK_ALIGNMENT, 1)
+            *const u8 ptr = 0 as *const u8
+            if(pixels_len > 0usize):
+                ptr = pixels_ptr
+            agfx_gl_tex_image_3d(
+                target, 0, tex_internal_format(format),
+                width, height, depth, 0,
+                tex_data_format(format), tex_data_type(format), ptr
+            )
+            agfx_gl_tex_parameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR as i32)
+            agfx_gl_tex_parameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR as i32)
+            agfx_gl_tex_parameteri(target, GL_TEXTURE_WRAP_S, GL_REPEAT as i32)
+            agfx_gl_tex_parameteri(target, GL_TEXTURE_WRAP_T, GL_REPEAT as i32)
+            if(target == GL_TEXTURE_3D):
+                agfx_gl_tex_parameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE as i32)
+            if(mipmaps and !is_depth_format(format)):
+                agfx_gl_generate_mipmap(target)
+        self.state.active_tex_unit = 0u32
+        self.state.bound_tex[0] = gl_id
+        self.stats.texture_uploads += 1u64
+        u32 gen = self.pools.get_texture(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_texture(slot, TextureSlot(
+            alive: true, retired: false, gen: gen, gl_id: gl_id, gl_target: target,
+            width: width, height: height, depth: depth, format: format, est_bytes: expected
+        ))
+        if(slot + 1 > pl.textures_hwm):
+            pl.textures_hwm = slot + 1
+        pl.live_textures += 1u64
+        pl.est_texture_bytes += expected as u64
+        self.pools = pl
+        return Result::[TextureHandle, GfxError].Ok(TextureHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
+    pub fn GfxError update_texture_3d_raw(inout self, TextureHandle h, i32 x, i32 y, i32 z, i32 w, i32 h_px, i32 d_px, *const u8 pixels_ptr, usize pixels_len):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.pools.valid_texture(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        TextureSlot s = self.pools.get_texture(h.slot as i32)
+        if(s.gl_target != GL_TEXTURE_2D_ARRAY and s.gl_target != GL_TEXTURE_3D):
+            return GfxError.make(GfxErrorCode.InvalidArgument)
+        if(x < 0 or y < 0 or z < 0 or w <= 0 or h_px <= 0 or d_px <= 0 or x + w > s.width or y + h_px > s.height or z + d_px > s.depth):
+            return GfxError.make(GfxErrorCode.BufferOutOfBounds)
+        i32 bpp = tex_bytes_per_pixel(s.format)
+        usize expected = (w as usize) * (h_px as usize) * (d_px as usize) * (bpp as usize)
+        if(pixels_ptr.is_null() or pixels_len != expected):
+            return GfxError.make(GfxErrorCode.BufferOutOfBounds)
+        unsafe:
+            agfx_gl_active_texture(GL_TEXTURE0)
+            agfx_gl_bind_texture(s.gl_target, s.gl_id)
+            agfx_gl_pixel_storei(GL_UNPACK_ALIGNMENT, 1)
+            agfx_gl_tex_sub_image_3d(
+                s.gl_target, 0, x, y, z, w, h_px, d_px,
+                tex_data_format(s.format), tex_data_type(s.format), pixels_ptr
+            )
+        self.state.active_tex_unit = 0u32
+        self.state.bound_tex[0] = s.gl_id
+        self.stats.texture_uploads += 1u64
+        return GfxError.none()
+
+    // Cubemap texture with 6 tightly packed square faces (+X,-X,+Y,-Y,+Z,-Z) or null data.
+    pub fn Result[TextureHandle, GfxError] create_texture_cube_raw(inout self, i32 size, TextureFormat format, bool mipmaps, *const u8 faces_ptr, usize total_len):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[TextureHandle, GfxError].Err(err)
+        if(size <= 0 or size > self.caps.max_cube_map_texture_size):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        i32 bpp = tex_bytes_per_pixel(format)
+        usize face_bytes = (size as usize) * (size as usize) * (bpp as usize)
+        usize expected = face_bytes * 6usize
+        if(total_len > 0usize and (faces_ptr.is_null() or total_len != expected)):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.BufferOutOfBounds))
+        i32 slot = self.find_free_texture_slot()
+        if(slot < 0):
+            return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u32 gl_id = 0u32
+        unsafe:
+            agfx_gl_gen_textures(1, addr_of_mut(gl_id))
+            if(gl_id == 0u32):
+                return Result::[TextureHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+            agfx_gl_active_texture(GL_TEXTURE0)
+            agfx_gl_bind_texture(GL_TEXTURE_CUBE_MAP, gl_id)
+            agfx_gl_pixel_storei(GL_UNPACK_ALIGNMENT, 1)
+            i32 face = 0
+            while(face < 6):
+                *const u8 ptr = 0 as *const u8
+                if(total_len > 0usize):
+                    ptr = faces_ptr.add((face as usize) * face_bytes)
+                agfx_gl_tex_image_2d(
+                    GL_TEXTURE_CUBE_MAP_POSITIVE_X + (face as u32), 0,
+                    tex_internal_format(format), size, size, 0,
+                    tex_data_format(format), tex_data_type(format), ptr
+                )
+                face += 1
+            agfx_gl_tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR as i32)
+            agfx_gl_tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR as i32)
+            agfx_gl_tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE as i32)
+            agfx_gl_tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as i32)
+            agfx_gl_tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE as i32)
+            if(mipmaps and !is_depth_format(format)):
+                agfx_gl_generate_mipmap(GL_TEXTURE_CUBE_MAP)
+        self.state.active_tex_unit = 0u32
+        self.state.bound_tex[0] = gl_id
+        self.stats.texture_uploads += 1u64
+        u32 gen = self.pools.get_texture(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_texture(slot, TextureSlot(
+            alive: true, retired: false, gen: gen, gl_id: gl_id, gl_target: GL_TEXTURE_CUBE_MAP,
+            width: size, height: size, depth: 6, format: format, est_bytes: expected
+        ))
+        if(slot + 1 > pl.textures_hwm):
+            pl.textures_hwm = slot + 1
+        pl.live_textures += 1u64
+        pl.est_texture_bytes += expected as u64
+        self.pools = pl
+        return Result::[TextureHandle, GfxError].Ok(TextureHandle.from_parts(slot as u32, self.pools.device_id, gen))
 
     pub fn GfxError update_texture_2d_raw(inout self, TextureHandle h, i32 x, i32 y, i32 w, i32 h_px, *const u8 pixels_ptr, usize pixels_len):
         GfxError err = self.check_ready()
@@ -849,6 +1111,46 @@ impl GlDevice:
             agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_MAG_FILTER, map_filter(desc.mag_filter) as i32)
             agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_WRAP_S, map_wrap(desc.wrap_u) as i32)
             agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_WRAP_T, map_wrap(desc.wrap_v) as i32)
+            if(self.caps.has_anisotropy and desc.max_anisotropy > 1.0f32):
+                f32 a = desc.max_anisotropy
+                if(a > self.caps.max_anisotropy):
+                    a = self.caps.max_anisotropy
+                agfx_gl_sampler_parameterf(gl_id, GL_TEXTURE_MAX_ANISOTROPY_EXT, a)
+        u32 gen = self.pools.get_sampler(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_sampler(slot, SamplerSlot(alive: true, retired: false, gen: gen, gl_id: gl_id))
+        if(slot + 1 > pl.samplers_hwm):
+            pl.samplers_hwm = slot + 1
+        pl.live_samplers += 1u64
+        self.pools = pl
+        return Result::[SamplerHandle, GfxError].Ok(SamplerHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
+    pub fn Result[SamplerHandle, GfxError] create_sampler_ext(inout self, SamplerExtDesc desc):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[SamplerHandle, GfxError].Err(err)
+        if(desc.max_anisotropy > 1.0f32 and !self.caps.has_anisotropy):
+            return Result::[SamplerHandle, GfxError].Err(GfxError.make(GfxErrorCode.UnsupportedFeature))
+        i32 slot = self.find_free_sampler_slot()
+        if(slot < 0):
+            return Result::[SamplerHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u32 gl_id = 0u32
+        f32[4] bc = [desc.border_color.r, desc.border_color.g, desc.border_color.b, desc.border_color.a]
+        unsafe:
+            agfx_gl_gen_samplers(1, addr_of_mut(gl_id))
+            if(gl_id == 0u32):
+                return Result::[SamplerHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+            agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_MIN_FILTER, map_filter(desc.min_filter) as i32)
+            agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_MAG_FILTER, map_filter(desc.mag_filter) as i32)
+            agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_WRAP_S, map_wrap(desc.wrap_u) as i32)
+            agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_WRAP_T, map_wrap(desc.wrap_v) as i32)
+            agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_WRAP_R, map_wrap(desc.wrap_w) as i32)
+            agfx_gl_sampler_parameterfv(gl_id, GL_TEXTURE_BORDER_COLOR, bc.as_ptr())
+            if(desc.compare_enable):
+                agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE as i32)
+                agfx_gl_sampler_parameteri(gl_id, GL_TEXTURE_COMPARE_FUNC, map_compare(desc.compare_func) as i32)
             if(self.caps.has_anisotropy and desc.max_anisotropy > 1.0f32):
                 f32 a = desc.max_anisotropy
                 if(a > self.caps.max_anisotropy):
@@ -1039,6 +1341,235 @@ impl GlDevice:
             agfx_gl_uniform4f(loc, x, y, z, w)
         return GfxError.none()
 
+    pub fn GfxError set_uniform_vec2(inout self, ShaderHandle h, i32 loc, f32 x, f32 y):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        if(self.state.bound_program != prog):
+            GlState st = self.state
+            FrameStats fs = self.stats
+            st.use_program(prog, fs)
+            self.state = st
+            self.stats = fs
+        unsafe:
+            agfx_gl_uniform2f(loc, x, y)
+        return GfxError.none()
+
+    pub fn GfxError set_uniform_vec3(inout self, ShaderHandle h, i32 loc, f32 x, f32 y, f32 z):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        if(self.state.bound_program != prog):
+            GlState st = self.state
+            FrameStats fs = self.stats
+            st.use_program(prog, fs)
+            self.state = st
+            self.stats = fs
+        unsafe:
+            agfx_gl_uniform3f(loc, x, y, z)
+        return GfxError.none()
+
+    pub fn GfxError set_uniform_u32(inout self, ShaderHandle h, i32 loc, u32 v):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        if(self.state.bound_program != prog):
+            GlState st = self.state
+            FrameStats fs = self.stats
+            st.use_program(prog, fs)
+            self.state = st
+            self.stats = fs
+        unsafe:
+            agfx_gl_uniform1ui(loc, v)
+        return GfxError.none()
+
+    pub fn GfxError set_uniform_mat3(inout self, ShaderHandle h, i32 loc, *const f32 mat9_ptr):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        if(self.state.bound_program != prog):
+            GlState st = self.state
+            FrameStats fs = self.stats
+            st.use_program(prog, fs)
+            self.state = st
+            self.stats = fs
+        unsafe:
+            agfx_gl_uniform_matrix3fv(loc, 1, 0u8, mat9_ptr)
+        return GfxError.none()
+
+    pub fn GfxError set_uniform_i32_array(inout self, ShaderHandle h, i32 loc, i32 count, *const i32 vals_ptr):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        if(self.state.bound_program != prog):
+            GlState st = self.state
+            FrameStats fs = self.stats
+            st.use_program(prog, fs)
+            self.state = st
+            self.stats = fs
+        unsafe:
+            agfx_gl_uniform1iv(loc, count, vals_ptr)
+        return GfxError.none()
+
+    pub fn GfxError set_uniform_f32_array(inout self, ShaderHandle h, i32 loc, i32 count, *const f32 vals_ptr):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        if(self.state.bound_program != prog):
+            GlState st = self.state
+            FrameStats fs = self.stats
+            st.use_program(prog, fs)
+            self.state = st
+            self.stats = fs
+        unsafe:
+            agfx_gl_uniform1fv(loc, count, vals_ptr)
+        return GfxError.none()
+
+    // --- Compute Shaders & Barriers (GL 4.3 optional) ---
+    pub fn Result[ShaderHandle, GfxError] create_compute_shader(inout self, str comp_src):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[ShaderHandle, GfxError].Err(err)
+        if(!self.caps.has_compute):
+            return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.UnsupportedFeature))
+        i32 slot = self.find_free_shader_slot()
+        if(slot < 0):
+            return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        GlContext tmp = GlContext(
+            window_id: self.window_id, ctx_gen: self.ctx_gen,
+            info: GlInfo(major: self.caps.major, minor: self.caps.minor, has_khr_debug: 0, has_timer_query: 0),
+            loaded: true
+        )
+        u32 cs = 0u32
+        match(tmp.compile_shader(GL_COMPUTE_SHADER, comp_src)):
+            case Result::[u32, GfxError].Ok(id):
+                cs = id
+            case Result::[u32, GfxError].Err(e):
+                return Result::[ShaderHandle, GfxError].Err(e)
+        u32 prog = 0u32
+        unsafe:
+            prog = agfx_gl_create_program()
+            if(prog == 0u32):
+                agfx_gl_delete_shader(cs)
+                return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+            agfx_gl_attach_shader(prog, cs)
+            agfx_gl_link_program(prog)
+            i32 ok = 0
+            agfx_gl_get_programiv(prog, GL_LINK_STATUS, addr_of_mut(ok))
+            agfx_gl_detach_shader(prog, cs)
+            agfx_gl_delete_shader(cs)
+            if(ok == 0):
+                agfx_gl_delete_program(prog)
+                return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.ShaderLinkFailed))
+        u32 gen = self.pools.get_shader(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_shader(slot, ShaderSlot(alive: true, handle_alive: true, retired: false, gen: gen, gl_id: prog, ref_count: 0u32))
+        if(slot + 1 > pl.shaders_hwm):
+            pl.shaders_hwm = slot + 1
+        pl.live_shaders += 1u64
+        self.pools = pl
+        return Result::[ShaderHandle, GfxError].Ok(ShaderHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
+    pub fn GfxError dispatch_compute(inout self, ShaderHandle h, u32 gx, u32 gy, u32 gz):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.caps.has_compute):
+            return GfxError.make(GfxErrorCode.UnsupportedFeature)
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        GlState st = self.state
+        FrameStats fs = self.stats
+        st.use_program(prog, fs)
+        self.state = st
+        self.stats = fs
+        unsafe:
+            agfx_gl_dispatch_compute(gx, gy, gz)
+        return GfxError.none()
+
+    pub fn GfxError memory_barrier(self, u32 barriers):
+        if(!self.caps.has_compute):
+            return GfxError.make(GfxErrorCode.UnsupportedFeature)
+        unsafe:
+            agfx_gl_memory_barrier(barriers)
+        return GfxError.none()
+
+    // --- Program Binary Cache (GL 4.1 optional) ---
+    pub fn i32 get_program_binary_size(self, ShaderHandle h):
+        if(!self.caps.has_program_binary or !self.pools.valid_shader(h)):
+            return 0
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        i32 len = 0
+        unsafe:
+            agfx_gl_get_programiv(prog, GL_PROGRAM_BINARY_LENGTH, addr_of_mut(len))
+        return len
+
+    pub fn GfxError get_program_binary_raw(self, ShaderHandle h, i32 cap, inout i32 out_len, inout u32 out_fmt, *mut u8 out_buf):
+        if(!self.caps.has_program_binary):
+            return GfxError.make(GfxErrorCode.UnsupportedFeature)
+        if(!self.pools.valid_shader(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        if(out_buf.is_null() or cap <= 0):
+            return GfxError.make(GfxErrorCode.InvalidArgument)
+        u32 prog = self.pools.get_shader(h.slot as i32).gl_id
+        unsafe:
+            agfx_gl_get_program_binary(prog, cap, addr_of_mut(out_len), addr_of_mut(out_fmt), out_buf)
+        return GfxError.none()
+
+    pub fn Result[ShaderHandle, GfxError] create_shader_from_binary_raw(inout self, u32 fmt, *const u8 bin_ptr, i32 bin_len):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[ShaderHandle, GfxError].Err(err)
+        if(!self.caps.has_program_binary):
+            return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.UnsupportedFeature))
+        if(bin_ptr.is_null() or bin_len <= 0):
+            return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        i32 slot = self.find_free_shader_slot()
+        if(slot < 0):
+            return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u32 prog = 0u32
+        unsafe:
+            prog = agfx_gl_create_program()
+            if(prog == 0u32):
+                return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+            agfx_gl_program_binary(prog, fmt, bin_ptr, bin_len)
+            i32 ok = 0
+            agfx_gl_get_programiv(prog, GL_LINK_STATUS, addr_of_mut(ok))
+            if(ok == 0):
+                agfx_gl_delete_program(prog)
+                return Result::[ShaderHandle, GfxError].Err(GfxError.make(GfxErrorCode.ShaderLinkFailed))
+        u32 gen = self.pools.get_shader(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_shader(slot, ShaderSlot(alive: true, handle_alive: true, retired: false, gen: gen, gl_id: prog, ref_count: 0u32))
+        if(slot + 1 > pl.shaders_hwm):
+            pl.shaders_hwm = slot + 1
+        pl.live_shaders += 1u64
+        self.pools = pl
+        return Result::[ShaderHandle, GfxError].Ok(ShaderHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
     pub fn GfxError bind_uniform_block(inout self, ShaderHandle h, str block_name, u32 binding):
         GfxError err = self.check_ready()
         if(!err.is_ok()):
@@ -1177,12 +1708,185 @@ impl GlDevice:
         if(gen == 0u32):
             gen = 1u32
         GlPools pl = self.pools
-        pl.set_framebuffer(slot, FramebufferSlot(alive: true, retired: false, gen: gen, gl_id: fbo))
+        pl.set_framebuffer(slot, FramebufferSlot(alive: true, retired: false, gen: gen, gl_id: fbo, color_rbo: 0u32, depth_rbo: 0u32, msaa_samples: 0))
         if(slot + 1 > pl.framebuffers_hwm):
             pl.framebuffers_hwm = slot + 1
         pl.live_framebuffers += 1u64
         self.pools = pl
         return Result::[FramebufferHandle, GfxError].Ok(FramebufferHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
+    // Multiple Render Targets (MRT) + layered attachments (2D arrays / cubemap faces).
+    pub fn Result[FramebufferHandle, GfxError] create_framebuffer_mrt(inout self, FramebufferMrtDesc desc):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[FramebufferHandle, GfxError].Err(err)
+        if((desc.color_count as i32) > self.caps.max_color_attachments):
+            return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        bool has_depth = desc.depth_tex.is_valid()
+        if(desc.color_count == 0u32 and !has_depth):
+            return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        i32 slot = self.find_free_fbo_slot()
+        if(slot < 0):
+            return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u32 fbo = 0u32
+        u32[8] draw_bufs = [0u32; 8]
+        unsafe:
+            agfx_gl_gen_framebuffers(1, addr_of_mut(fbo))
+            if(fbo == 0u32):
+                return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+            agfx_gl_bind_framebuffer(GL_FRAMEBUFFER, fbo)
+            u32 i = 0u32
+            while(i < desc.color_count):
+                TextureHandle th = desc.color_texs[i as i32]
+                if(!self.pools.valid_texture(th)):
+                    agfx_gl_bind_framebuffer(GL_FRAMEBUFFER, 0u32)
+                    agfx_gl_delete_framebuffers(1, addr_of(fbo))
+                    return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidHandle))
+                TextureSlot ts = self.pools.get_texture(th.slot as i32)
+                u32 att = GL_COLOR_ATTACHMENT0 + i
+                draw_bufs[i as i32] = att
+                i32 layer = desc.color_layers[i as i32]
+                if(layer >= 0):
+                    agfx_gl_framebuffer_texture_layer(GL_FRAMEBUFFER, att, ts.gl_id, 0, layer)
+                else:
+                    agfx_gl_framebuffer_texture_2d(GL_FRAMEBUFFER, att, GL_TEXTURE_2D, ts.gl_id, 0)
+                i += 1u32
+            if(desc.color_count > 0u32):
+                agfx_gl_draw_buffers(desc.color_count as i32, draw_bufs.as_ptr())
+            if(has_depth):
+                if(!self.pools.valid_texture(desc.depth_tex)):
+                    agfx_gl_bind_framebuffer(GL_FRAMEBUFFER, 0u32)
+                    agfx_gl_delete_framebuffers(1, addr_of(fbo))
+                    return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidHandle))
+                TextureSlot ds = self.pools.get_texture(desc.depth_tex.slot as i32)
+                u32 datt = GL_DEPTH_ATTACHMENT
+                match(ds.format):
+                    case TextureFormat.Depth24Stencil8:
+                        datt = GL_DEPTH_STENCIL_ATTACHMENT
+                    default:
+                        datt = GL_DEPTH_ATTACHMENT
+                if(desc.depth_layer >= 0):
+                    agfx_gl_framebuffer_texture_layer(GL_FRAMEBUFFER, datt, ds.gl_id, 0, desc.depth_layer)
+                else:
+                    agfx_gl_framebuffer_texture_2d(GL_FRAMEBUFFER, datt, GL_TEXTURE_2D, ds.gl_id, 0)
+            u32 status = agfx_gl_check_framebuffer_status(GL_FRAMEBUFFER)
+            if(status != GL_FRAMEBUFFER_COMPLETE):
+                agfx_gl_bind_framebuffer(GL_FRAMEBUFFER, 0u32)
+                self.state.bound_fbo = 0u32
+                agfx_gl_delete_framebuffers(1, addr_of(fbo))
+                return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.FramebufferIncomplete))
+        self.state.bound_fbo = fbo
+        u32 gen = self.pools.get_framebuffer(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_framebuffer(slot, FramebufferSlot(alive: true, retired: false, gen: gen, gl_id: fbo, color_rbo: 0u32, depth_rbo: 0u32, msaa_samples: 0))
+        if(slot + 1 > pl.framebuffers_hwm):
+            pl.framebuffers_hwm = slot + 1
+        pl.live_framebuffers += 1u64
+        self.pools = pl
+        return Result::[FramebufferHandle, GfxError].Ok(FramebufferHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
+    // Multisampled offscreen renderbuffer FBO (resolve via blit_framebuffer).
+    pub fn Result[FramebufferHandle, GfxError] create_framebuffer_msaa(inout self, i32 width, i32 height, TextureFormat color_fmt, TextureFormat depth_fmt, i32 samples):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[FramebufferHandle, GfxError].Err(err)
+        if(width <= 0 or height <= 0 or samples <= 0 or samples > self.caps.max_samples):
+            return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.InvalidArgument))
+        i32 slot = self.find_free_fbo_slot()
+        if(slot < 0):
+            return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u32 fbo = 0u32
+        u32 crbo = 0u32
+        u32 drbo = 0u32
+        unsafe:
+            agfx_gl_gen_framebuffers(1, addr_of_mut(fbo))
+            agfx_gl_gen_renderbuffers(1, addr_of_mut(crbo))
+            agfx_gl_gen_renderbuffers(1, addr_of_mut(drbo))
+            agfx_gl_bind_framebuffer(GL_FRAMEBUFFER, fbo)
+            agfx_gl_bind_renderbuffer(GL_RENDERBUFFER, crbo)
+            agfx_gl_renderbuffer_storage_multisample(GL_RENDERBUFFER, samples, tex_internal_format(color_fmt) as u32, width, height)
+            agfx_gl_framebuffer_renderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, crbo)
+            agfx_gl_bind_renderbuffer(GL_RENDERBUFFER, drbo)
+            agfx_gl_renderbuffer_storage_multisample(GL_RENDERBUFFER, samples, tex_internal_format(depth_fmt) as u32, width, height)
+            u32 datt = GL_DEPTH_ATTACHMENT
+            match(depth_fmt):
+                case TextureFormat.Depth24Stencil8:
+                    datt = GL_DEPTH_STENCIL_ATTACHMENT
+                default:
+                    datt = GL_DEPTH_ATTACHMENT
+            agfx_gl_framebuffer_renderbuffer(GL_FRAMEBUFFER, datt, GL_RENDERBUFFER, drbo)
+            u32 status = agfx_gl_check_framebuffer_status(GL_FRAMEBUFFER)
+            if(status != GL_FRAMEBUFFER_COMPLETE):
+                agfx_gl_bind_framebuffer(GL_FRAMEBUFFER, 0u32)
+                self.state.bound_fbo = 0u32
+                agfx_gl_delete_renderbuffers(1, addr_of(crbo))
+                agfx_gl_delete_renderbuffers(1, addr_of(drbo))
+                agfx_gl_delete_framebuffers(1, addr_of(fbo))
+                return Result::[FramebufferHandle, GfxError].Err(GfxError.make(GfxErrorCode.FramebufferIncomplete))
+        self.state.bound_fbo = fbo
+        u32 gen = self.pools.get_framebuffer(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_framebuffer(slot, FramebufferSlot(alive: true, retired: false, gen: gen, gl_id: fbo, color_rbo: crbo, depth_rbo: drbo, msaa_samples: samples))
+        if(slot + 1 > pl.framebuffers_hwm):
+            pl.framebuffers_hwm = slot + 1
+        pl.live_framebuffers += 1u64
+        self.pools = pl
+        return Result::[FramebufferHandle, GfxError].Ok(FramebufferHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
+    pub fn GfxError blit_framebuffer(inout self, FramebufferHandle src, FramebufferHandle dst, i32 sx0, i32 sy0, i32 sx1, i32 sy1, i32 dx0, i32 dy0, i32 dx1, i32 dy1, bool blit_color, bool blit_depth, bool linear_filter):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return err
+        u32 src_id = 0u32
+        if(!src.is_default()):
+            if(!self.pools.valid_framebuffer(src)):
+                return GfxError.make(GfxErrorCode.InvalidHandle)
+            src_id = self.pools.get_framebuffer(src.slot as i32).gl_id
+        u32 dst_id = 0u32
+        if(!dst.is_default()):
+            if(!self.pools.valid_framebuffer(dst)):
+                return GfxError.make(GfxErrorCode.InvalidHandle)
+            dst_id = self.pools.get_framebuffer(dst.slot as i32).gl_id
+        u32 mask = 0u32
+        if(blit_color):
+            mask = mask | GL_COLOR_BUFFER_BIT
+        if(blit_depth):
+            mask = mask | GL_DEPTH_BUFFER_BIT
+        u32 flt = GL_NEAREST
+        if(linear_filter and !blit_depth):
+            flt = GL_LINEAR
+        unsafe:
+            agfx_gl_bind_framebuffer(GL_READ_FRAMEBUFFER, src_id)
+            agfx_gl_bind_framebuffer(GL_DRAW_FRAMEBUFFER, dst_id)
+            agfx_gl_blit_framebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, flt)
+        self.state.bound_fbo = SENTINEL_U32
+        return GfxError.none()
+
+    pub fn GfxError read_pixels_raw(inout self, FramebufferHandle src, i32 color_attachment, i32 x, i32 y, i32 w, i32 h, TextureFormat format, *mut u8 out_ptr, usize out_len):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return err
+        if(w <= 0 or h <= 0 or out_ptr.is_null()):
+            return GfxError.make(GfxErrorCode.InvalidArgument)
+        usize expected = (w as usize) * (h as usize) * (tex_bytes_per_pixel(format) as usize)
+        if(out_len < expected):
+            return GfxError.make(GfxErrorCode.BufferOutOfBounds)
+        u32 src_id = 0u32
+        if(!src.is_default()):
+            if(!self.pools.valid_framebuffer(src)):
+                return GfxError.make(GfxErrorCode.InvalidHandle)
+            src_id = self.pools.get_framebuffer(src.slot as i32).gl_id
+        unsafe:
+            agfx_gl_bind_framebuffer(GL_READ_FRAMEBUFFER, src_id)
+            if(src_id != 0u32):
+                agfx_gl_read_buffer(GL_COLOR_ATTACHMENT0 + (color_attachment as u32))
+            agfx_gl_pixel_storei(GL_PACK_ALIGNMENT, 1)
+            agfx_gl_read_pixels(x, y, w, h, tex_data_format(format), tex_data_type(format), out_ptr)
+        return GfxError.none()
 
     pub fn GfxError destroy_framebuffer(inout self, FramebufferHandle h):
         if(h.is_default() or !self.pools.valid_framebuffer(h)):
@@ -1190,11 +1894,17 @@ impl GlDevice:
         i32 idx = h.slot as i32
         FramebufferSlot f = self.pools.get_framebuffer(idx)
         u32 fid = f.gl_id
+        u32 crbo = f.color_rbo
+        u32 drbo = f.depth_rbo
         if(self.is_context_alive()):
             GlState st = self.state
             st.forget_fbo(fid)
             self.state = st
             unsafe:
+                if(crbo != 0u32):
+                    agfx_gl_delete_renderbuffers(1, addr_of(crbo))
+                if(drbo != 0u32):
+                    agfx_gl_delete_renderbuffers(1, addr_of(drbo))
                 agfx_gl_delete_framebuffers(1, addr_of(fid))
         bool ret = false
         u32 next_g = next_gen_or_retire(f.gen, ret)
@@ -1202,10 +1912,172 @@ impl GlDevice:
         f.retired = ret
         f.gen = next_g
         f.gl_id = 0u32
+        f.color_rbo = 0u32
+        f.depth_rbo = 0u32
+        f.msaa_samples = 0
         GlPools pl = self.pools
         pl.set_framebuffer(idx, f)
         pl.live_framebuffers -= 1u64
         self.pools = pl
+        return GfxError.none()
+
+    // --- Fence Sync Objects (GL 3.3 Core) ---
+    pub fn Result[SyncHandle, GfxError] create_fence(inout self):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return Result::[SyncHandle, GfxError].Err(err)
+        i32 slot = self.find_free_sync_slot()
+        if(slot < 0):
+            return Result::[SyncHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u64 sync = 0u64
+        unsafe:
+            sync = agfx_gl_fence_sync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0u32)
+        if(sync == 0u64):
+            return Result::[SyncHandle, GfxError].Err(GfxError.make(GfxErrorCode.OutOfMemory))
+        u32 gen = self.pools.get_sync(slot).gen
+        if(gen == 0u32):
+            gen = 1u32
+        GlPools pl = self.pools
+        pl.set_sync(slot, SyncSlot(alive: true, retired: false, gen: gen, gl_sync: sync))
+        if(slot + 1 > pl.syncs_hwm):
+            pl.syncs_hwm = slot + 1
+        pl.live_syncs += 1u64
+        self.pools = pl
+        return Result::[SyncHandle, GfxError].Ok(SyncHandle.from_parts(slot as u32, self.pools.device_id, gen))
+
+    pub fn SyncStatus wait_fence(inout self, SyncHandle h, u64 timeout_ns):
+        if(!self.pools.valid_sync(h) or !self.is_context_alive()):
+            return SyncStatus.Failed
+        u64 sync = self.pools.get_sync(h.slot as i32).gl_sync
+        u32 rc = 0u32
+        unsafe:
+            rc = agfx_gl_client_wait_sync(sync, GL_SYNC_FLUSH_COMMANDS_BIT, timeout_ns)
+        if(rc == GL_ALREADY_SIGNALED or rc == GL_CONDITION_SATISFIED):
+            return SyncStatus.Signaled
+        if(rc == GL_TIMEOUT_EXPIRED):
+            return SyncStatus.Timeout
+        return SyncStatus.Failed
+
+    pub fn GfxError destroy_fence(inout self, SyncHandle h):
+        if(!self.pools.valid_sync(h)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        i32 idx = h.slot as i32
+        SyncSlot s = self.pools.get_sync(idx)
+        u64 sync = s.gl_sync
+        if(self.is_context_alive() and sync != 0u64):
+            unsafe:
+                agfx_gl_delete_sync(sync)
+        bool ret = false
+        u32 next_g = next_gen_or_retire(s.gen, ret)
+        s.alive = false
+        s.retired = ret
+        s.gen = next_g
+        s.gl_sync = 0u64
+        GlPools pl = self.pools
+        pl.set_sync(idx, s)
+        pl.live_syncs -= 1u64
+        self.pools = pl
+        return GfxError.none()
+
+    // --- Extra Dynamic Render State ---
+    pub fn GfxError set_viewport(inout self, Viewport vp):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        GlState st = self.state
+        st.set_viewport(vp.x, vp.y, vp.width, vp.height)
+        self.state = st
+        return GfxError.none()
+
+    pub fn GfxError set_scissor(inout self, bool enabled, Rect2i rect):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        GlState st = self.state
+        st.set_scissor(enabled, rect.x, rect.y, rect.width, rect.height)
+        self.state = st
+        return GfxError.none()
+
+    pub fn GfxError set_color_mask(self, ColorMask mask):
+        if(!self.is_context_alive()):
+            return GfxError.make(GfxErrorCode.ContextDestroyed)
+        u8 r = 0u8
+        u8 g = 0u8
+        u8 b = 0u8
+        u8 a = 0u8
+        if(mask.r):
+            r = 1u8
+        if(mask.g):
+            g = 1u8
+        if(mask.b):
+            b = 1u8
+        if(mask.a):
+            a = 1u8
+        unsafe:
+            agfx_gl_color_mask(r, g, b, a)
+        return GfxError.none()
+
+    pub fn GfxError set_stencil(inout self, StencilState st_desc):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        i32 v = 0
+        if(st_desc.enabled):
+            v = 1
+        unsafe:
+            if(self.state.stencil_enabled != v):
+                if(st_desc.enabled):
+                    agfx_gl_enable(GL_STENCIL_TEST)
+                else:
+                    agfx_gl_disable(GL_STENCIL_TEST)
+                self.state.stencil_enabled = v
+            if(st_desc.enabled):
+                agfx_gl_stencil_func(map_compare(st_desc.func), st_desc.ref_val, st_desc.read_mask)
+                agfx_gl_stencil_op(map_stencil_op(st_desc.sfail), map_stencil_op(st_desc.dpfail), map_stencil_op(st_desc.dppass))
+                agfx_gl_stencil_mask(st_desc.write_mask)
+        return GfxError.none()
+
+    pub fn GfxError clear_stencil(self, i32 value):
+        if(!self.is_context_alive()):
+            return GfxError.make(GfxErrorCode.ContextDestroyed)
+        unsafe:
+            agfx_gl_stencil_mask(0xFFu32)
+            agfx_gl_clear_stencil(value)
+            agfx_gl_clear(GL_STENCIL_BUFFER_BIT)
+        return GfxError.none()
+
+    pub fn GfxError set_polygon_mode(inout self, PolygonMode mode):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        GlState st = self.state
+        st.set_polygon_mode(map_polygon_mode(mode))
+        self.state = st
+        return GfxError.none()
+
+    pub fn GfxError set_polygon_offset(inout self, bool enabled, f32 factor, f32 units):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        GlState st = self.state
+        st.set_polygon_offset(enabled, factor, units)
+        self.state = st
+        return GfxError.none()
+
+    pub fn GfxError set_srgb_framebuffer(inout self, bool enabled):
+        GfxError err = self.check_pass_ready()
+        if(!err.is_ok()):
+            return err
+        GlState st = self.state
+        st.set_srgb_framebuffer(enabled)
+        self.state = st
+        return GfxError.none()
+
+    pub fn GfxError set_line_width(self, f32 width):
+        if(!self.is_context_alive()):
+            return GfxError.make(GfxErrorCode.ContextDestroyed)
+        unsafe:
+            agfx_gl_line_width(width)
         return GfxError.none()
 
     // --- Render Pass & Draw Commands ---
@@ -1262,11 +2134,7 @@ impl GlDevice:
                 st.set_cull(true, GL_BACK)
             case CullMode.Front:
                 st.set_cull(true, GL_FRONT)
-        match(p.blend_mode):
-            case BlendMode.Opaque:
-                st.set_blend_alpha(false)
-            case BlendMode.Alpha:
-                st.set_blend_alpha(true)
+        st.set_blend_mode(p.blend_mode)
         self.state = st
         self.stats = fs
         self.active_pipeline = h
@@ -1300,7 +2168,10 @@ impl GlDevice:
             i32 comps = 3
             u32 gl_ty = GL_FLOAT
             u8 norm = 0u8
+            bool is_int = false
             match(a.format):
+                case VertexFormat.Float1:
+                    comps = 1
                 case VertexFormat.Float2:
                     comps = 2
                 case VertexFormat.Float3:
@@ -1311,12 +2182,50 @@ impl GlDevice:
                     comps = 4
                     gl_ty = GL_UNSIGNED_BYTE
                     norm = 1u8
+                case VertexFormat.Short2:
+                    comps = 2
+                    gl_ty = GL_SHORT
+                    is_int = true
+                case VertexFormat.Short4:
+                    comps = 4
+                    gl_ty = GL_SHORT
+                    is_int = true
+                case VertexFormat.UShort2:
+                    comps = 2
+                    gl_ty = GL_UNSIGNED_SHORT
+                    is_int = true
+                case VertexFormat.UShort4:
+                    comps = 4
+                    gl_ty = GL_UNSIGNED_SHORT
+                    is_int = true
+                case VertexFormat.Int1:
+                    comps = 1
+                    gl_ty = GL_INT
+                    is_int = true
+                case VertexFormat.Int2:
+                    comps = 2
+                    gl_ty = GL_INT
+                    is_int = true
+                case VertexFormat.UInt1:
+                    comps = 1
+                    gl_ty = GL_UNSIGNED_INT
+                    is_int = true
+                case VertexFormat.UInt2:
+                    comps = 2
+                    gl_ty = GL_UNSIGNED_INT
+                    is_int = true
             unsafe:
                 agfx_gl_enable_vertex_attrib_array(a.location)
-                agfx_gl_vertex_attrib_pointer(
-                    a.location, comps, gl_ty, norm, p.layout.stride,
-                    byte_offset + (a.offset as usize)
-                )
+                if(is_int):
+                    agfx_gl_vertex_attrib_i_pointer(
+                        a.location, comps, gl_ty, p.layout.stride,
+                        byte_offset + (a.offset as usize)
+                    )
+                else:
+                    agfx_gl_vertex_attrib_pointer(
+                        a.location, comps, gl_ty, norm, p.layout.stride,
+                        byte_offset + (a.offset as usize)
+                    )
                 if(a.divisor != 0u32):
                     agfx_gl_vertex_attrib_divisor(a.location, a.divisor)
             i += 1u32
@@ -1344,7 +2253,10 @@ impl GlDevice:
             i32 comps = 4
             u32 gl_ty = GL_FLOAT
             u8 norm = 0u8
+            bool is_int = false
             match(a.format):
+                case VertexFormat.Float1:
+                    comps = 1
                 case VertexFormat.Float2:
                     comps = 2
                 case VertexFormat.Float3:
@@ -1355,15 +2267,53 @@ impl GlDevice:
                     comps = 4
                     gl_ty = GL_UNSIGNED_BYTE
                     norm = 1u8
+                case VertexFormat.Short2:
+                    comps = 2
+                    gl_ty = GL_SHORT
+                    is_int = true
+                case VertexFormat.Short4:
+                    comps = 4
+                    gl_ty = GL_SHORT
+                    is_int = true
+                case VertexFormat.UShort2:
+                    comps = 2
+                    gl_ty = GL_UNSIGNED_SHORT
+                    is_int = true
+                case VertexFormat.UShort4:
+                    comps = 4
+                    gl_ty = GL_UNSIGNED_SHORT
+                    is_int = true
+                case VertexFormat.Int1:
+                    comps = 1
+                    gl_ty = GL_INT
+                    is_int = true
+                case VertexFormat.Int2:
+                    comps = 2
+                    gl_ty = GL_INT
+                    is_int = true
+                case VertexFormat.UInt1:
+                    comps = 1
+                    gl_ty = GL_UNSIGNED_INT
+                    is_int = true
+                case VertexFormat.UInt2:
+                    comps = 2
+                    gl_ty = GL_UNSIGNED_INT
+                    is_int = true
             u32 div = a.divisor
             if(div == 0u32):
                 div = 1u32
             unsafe:
                 agfx_gl_enable_vertex_attrib_array(a.location)
-                agfx_gl_vertex_attrib_pointer(
-                    a.location, comps, gl_ty, norm, inst_layout.stride,
-                    byte_offset + (a.offset as usize)
-                )
+                if(is_int):
+                    agfx_gl_vertex_attrib_i_pointer(
+                        a.location, comps, gl_ty, inst_layout.stride,
+                        byte_offset + (a.offset as usize)
+                    )
+                else:
+                    agfx_gl_vertex_attrib_pointer(
+                        a.location, comps, gl_ty, norm, inst_layout.stride,
+                        byte_offset + (a.offset as usize)
+                    )
                 agfx_gl_vertex_attrib_divisor(a.location, div)
             i += 1u32
         return GfxError.none()
@@ -1427,10 +2377,10 @@ impl GlDevice:
             if(!self.pools.valid_sampler(samp)):
                 return GfxError.make(GfxErrorCode.InvalidHandle)
             sid = self.pools.get_sampler(samp.slot as i32).gl_id
-        u32 tid = self.pools.get_texture(tex.slot as i32).gl_id
+        TextureSlot ts = self.pools.get_texture(tex.slot as i32)
         GlState st = self.state
         FrameStats fs = self.stats
-        st.bind_texture_2d(unit, tid, sid, fs)
+        st.bind_texture_target(unit, ts.gl_target, ts.gl_id, sid, fs)
         self.state = st
         self.stats = fs
         return GfxError.none()
@@ -1490,6 +2440,67 @@ impl GlDevice:
         self.stats.triangles_submitted += ((index_count / 3u32) as u64) * (instance_count as u64)
         return GfxError.none()
 
+    pub fn GfxError draw_instanced(inout self, u32 vertex_count, u32 instance_count, u32 first_vertex):
+        if(!self.in_pass):
+            GfxError err = self.check_ready()
+            if(!err.is_ok()):
+                return err
+            if(!self.pools.valid_pipeline(self.active_pipeline)):
+                return GfxError.make(GfxErrorCode.InvalidHandle)
+        unsafe:
+            agfx_gl_draw_arrays_instanced(self.active_topology_gl, first_vertex as i32, vertex_count as i32, instance_count as i32)
+        self.stats.draw_calls += 1u64
+        self.stats.instanced_draws += 1u64
+        self.stats.triangles_submitted += ((vertex_count / 3u32) as u64) * (instance_count as u64)
+        return GfxError.none()
+
+    pub fn GfxError draw_arrays_indirect(inout self, BufferHandle cmd_buf, usize offset):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.caps.has_draw_indirect):
+            return GfxError.make(GfxErrorCode.UnsupportedFeature)
+        if(!self.pools.valid_buffer(cmd_buf) or !self.pools.valid_pipeline(self.active_pipeline)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        BufferSlot bs = self.pools.get_buffer(cmd_buf.slot as i32)
+        unsafe:
+            agfx_gl_bind_buffer(GL_DRAW_INDIRECT_BUFFER, bs.gl_id)
+            agfx_gl_draw_arrays_indirect(self.active_topology_gl, offset)
+        self.stats.draw_calls += 1u64
+        return GfxError.none()
+
+    pub fn GfxError draw_indexed_indirect(inout self, BufferHandle cmd_buf, usize offset):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.caps.has_draw_indirect):
+            return GfxError.make(GfxErrorCode.UnsupportedFeature)
+        if(!self.pools.valid_buffer(cmd_buf) or !self.pools.valid_pipeline(self.active_pipeline)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        BufferSlot bs = self.pools.get_buffer(cmd_buf.slot as i32)
+        unsafe:
+            agfx_gl_bind_buffer(GL_DRAW_INDIRECT_BUFFER, bs.gl_id)
+            agfx_gl_draw_elements_indirect(self.active_topology_gl, self.active_index_type_gl, offset)
+        self.stats.draw_calls += 1u64
+        self.stats.indexed_draws += 1u64
+        return GfxError.none()
+
+    pub fn GfxError multi_draw_elements_indirect(inout self, BufferHandle cmd_buf, usize offset, u32 draw_count, i32 stride):
+        GfxError err = self.check_ready()
+        if(!err.is_ok()):
+            return err
+        if(!self.caps.has_mdi):
+            return GfxError.make(GfxErrorCode.UnsupportedFeature)
+        if(!self.pools.valid_buffer(cmd_buf) or !self.pools.valid_pipeline(self.active_pipeline)):
+            return GfxError.make(GfxErrorCode.InvalidHandle)
+        BufferSlot bs = self.pools.get_buffer(cmd_buf.slot as i32)
+        unsafe:
+            agfx_gl_bind_buffer(GL_DRAW_INDIRECT_BUFFER, bs.gl_id)
+            agfx_gl_multi_draw_elements_indirect(self.active_topology_gl, self.active_index_type_gl, offset, draw_count as i32, stride)
+        self.stats.draw_calls += draw_count as u64
+        self.stats.indexed_draws += draw_count as u64
+        return GfxError.none()
+
     pub fn end_pass(inout self):
         self.in_pass = false
 
@@ -1504,13 +2515,33 @@ impl GlDevice:
             FramebufferSlot f = pl.get_framebuffer(i)
             if(f.alive):
                 u32 fid = f.gl_id
+                u32 crbo = f.color_rbo
+                u32 drbo = f.depth_rbo
                 if(ctx_ok):
                     unsafe:
+                        if(crbo != 0u32):
+                            agfx_gl_delete_renderbuffers(1, addr_of(crbo))
+                        if(drbo != 0u32):
+                            agfx_gl_delete_renderbuffers(1, addr_of(drbo))
                         agfx_gl_delete_framebuffers(1, addr_of(fid))
                 f.alive = false
                 f.gl_id = 0u32
+                f.color_rbo = 0u32
+                f.depth_rbo = 0u32
                 pl.set_framebuffer(i, f)
                 pl.live_framebuffers -= 1u64
+            i += 1
+        i = 0
+        while(i < pl.syncs_hwm):
+            SyncSlot sy = pl.get_sync(i)
+            if(sy.alive):
+                if(ctx_ok and sy.gl_sync != 0u64):
+                    unsafe:
+                        agfx_gl_delete_sync(sy.gl_sync)
+                sy.alive = false
+                sy.gl_sync = 0u64
+                pl.set_sync(i, sy)
+                pl.live_syncs -= 1u64
             i += 1
         i = 0
         while(i < pl.pipelines_hwm):

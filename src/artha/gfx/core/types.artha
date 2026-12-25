@@ -12,11 +12,17 @@ pub enum BufferUsage:
     Dynamic
     Stream
 
+pub enum PresentMode:
+    Immediate
+    Fifo
+    Adaptive
+
 pub enum BufferTarget:
     Vertex
     Index
     Uniform
     Storage
+    DrawIndirect
 
 pub enum IndexType:
     U16
@@ -27,12 +33,24 @@ pub enum Topology:
     Lines
     Points
 
+pub enum TextureType:
+    Tex2D
+    Tex2DArray
+    TexCube
+    Tex3D
+
 pub enum TextureFormat:
     RGBA8
     SRGB8_ALPHA8
     RGB8
     R8
     RG8
+    RGBA16F
+    RGBA32F
+    R16F
+    R32F
+    RG16F
+    R32UI
     Depth24Stencil8
     Depth32F
 
@@ -45,12 +63,30 @@ pub enum WrapMode:
     Repeat
     MirroredRepeat
     ClampToEdge
+    ClampToBorder
 
 pub enum CompareFunc:
     Less
     LessEqual
     Greater
+    GreaterEqual
+    Equal
+    NotEqual
     Always
+    Never
+
+pub enum StencilOp:
+    Keep
+    Zero
+    Replace
+    Incr
+    Decr
+    Invert
+
+pub enum PolygonMode:
+    Fill
+    Line
+    Point
 
 pub enum CullMode:
     None
@@ -60,12 +96,80 @@ pub enum CullMode:
 pub enum BlendMode:
     Opaque
     Alpha
+    Additive
+    PremultipliedAlpha
+    Multiply
 
 pub enum VertexFormat:
+    Float1
     Float2
     Float3
     Float4
     UByte4Norm
+    Short2
+    Short4
+    UShort2
+    UShort4
+    Int1
+    Int2
+    UInt1
+    UInt2
+
+pub struct ColorMask:
+    pub bool r
+    pub bool g
+    pub bool b
+    pub bool a
+
+impl ColorMask:
+    pub fn ColorMask all():
+        return ColorMask(r: true, g: true, b: true, a: true)
+
+    pub fn ColorMask none():
+        return ColorMask(r: false, g: false, b: false, a: false)
+
+pub struct StencilState:
+    pub bool enabled
+    pub CompareFunc func
+    pub i32 ref_val
+    pub u32 read_mask
+    pub u32 write_mask
+    pub StencilOp sfail
+    pub StencilOp dpfail
+    pub StencilOp dppass
+
+impl StencilState:
+    pub fn StencilState disabled():
+        return StencilState(
+            enabled: false,
+            func: CompareFunc.Always,
+            ref_val: 0,
+            read_mask: 0xFFu32,
+            write_mask: 0xFFu32,
+            sfail: StencilOp.Keep,
+            dpfail: StencilOp.Keep,
+            dppass: StencilOp.Keep
+        )
+
+pub enum SyncStatus:
+    Signaled
+    Timeout
+    Failed
+
+#[repr(C)]
+pub struct DrawElementsIndirectCommand:
+    pub u32 count
+    pub u32 instance_count
+    pub u32 first_index
+    pub i32 base_vertex
+    pub u32 base_instance
+
+#[repr(C)]
+pub struct DrawArraysIndirectCommand:
+    pub u32 count
+    pub u32 instance_count
+    pub u32 first
+    pub u32 base_instance
 
 #[repr(C)]
 pub struct Color:
@@ -126,6 +230,9 @@ impl BufferDesc:
     pub fn BufferDesc storage(BufferUsage usage, usize size):
         return BufferDesc(target: BufferTarget.Storage, usage: usage, size: size)
 
+    pub fn BufferDesc draw_indirect(BufferUsage usage, usize size):
+        return BufferDesc(target: BufferTarget.DrawIndirect, usage: usage, size: size)
+
 pub struct TextureDesc:
     pub i32 width
     pub i32 height
@@ -138,6 +245,53 @@ impl TextureDesc:
 
     pub fn TextureDesc depth32f(i32 width, i32 height):
         return TextureDesc(width: width, height: height, format: TextureFormat.Depth32F, generate_mipmaps: false)
+
+    pub fn TextureDesc rgba16f(i32 width, i32 height):
+        return TextureDesc(width: width, height: height, format: TextureFormat.RGBA16F, generate_mipmaps: false)
+
+    pub fn TextureDesc r32f(i32 width, i32 height):
+        return TextureDesc(width: width, height: height, format: TextureFormat.R32F, generate_mipmaps: false)
+
+    pub fn TextureDesc r32ui(i32 width, i32 height):
+        return TextureDesc(width: width, height: height, format: TextureFormat.R32UI, generate_mipmaps: false)
+
+pub struct SamplerExtDesc:
+    pub FilterMode min_filter
+    pub FilterMode mag_filter
+    pub WrapMode wrap_u
+    pub WrapMode wrap_v
+    pub WrapMode wrap_w
+    pub f32 max_anisotropy
+    pub bool compare_enable
+    pub CompareFunc compare_func
+    pub Color border_color
+
+impl SamplerExtDesc:
+    pub fn SamplerExtDesc shadow_pcf():
+        return SamplerExtDesc(
+            min_filter: FilterMode.Linear,
+            mag_filter: FilterMode.Linear,
+            wrap_u: WrapMode.ClampToBorder,
+            wrap_v: WrapMode.ClampToBorder,
+            wrap_w: WrapMode.ClampToBorder,
+            max_anisotropy: 1.0f32,
+            compare_enable: true,
+            compare_func: CompareFunc.LessEqual,
+            border_color: Color.white()
+        )
+
+    pub fn SamplerExtDesc linear_clamp_border(Color border):
+        return SamplerExtDesc(
+            min_filter: FilterMode.Linear,
+            mag_filter: FilterMode.Linear,
+            wrap_u: WrapMode.ClampToBorder,
+            wrap_v: WrapMode.ClampToBorder,
+            wrap_w: WrapMode.ClampToBorder,
+            max_anisotropy: 1.0f32,
+            compare_enable: false,
+            compare_func: CompareFunc.Always,
+            border_color: border
+        )
 
 pub struct SamplerDesc:
     pub FilterMode min_filter
@@ -227,6 +381,37 @@ impl PipelineDesc:
 pub struct FramebufferDesc:
     pub TextureHandle color_tex
     pub TextureHandle depth_tex
+
+pub struct FramebufferMrtDesc:
+    pub u32 color_count
+    pub TextureHandle[8] color_texs
+    pub i32[8] color_layers
+    pub TextureHandle depth_tex
+    pub i32 depth_layer
+
+impl FramebufferMrtDesc:
+    pub fn FramebufferMrtDesc empty():
+        return FramebufferMrtDesc(
+            color_count: 0u32,
+            color_texs: [TextureHandle.invalid(); 8],
+            color_layers: [-1; 8],
+            depth_tex: TextureHandle.invalid(),
+            depth_layer: -1
+        )
+
+    pub fn FramebufferMrtDesc with_color(self, TextureHandle tex, i32 layer):
+        FramebufferMrtDesc out = self
+        if(out.color_count < 8u32):
+            out.color_texs[out.color_count as i32] = tex
+            out.color_layers[out.color_count as i32] = layer
+            out.color_count += 1u32
+        return out
+
+    pub fn FramebufferMrtDesc with_depth(self, TextureHandle tex, i32 layer):
+        FramebufferMrtDesc out = self
+        out.depth_tex = tex
+        out.depth_layer = layer
+        return out
 
 pub struct RenderPassDesc:
     pub FramebufferHandle target

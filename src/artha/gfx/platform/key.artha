@@ -24,6 +24,17 @@ pub const i32 CURSOR_NORMAL = 0
 pub const i32 CURSOR_HIDDEN = 1
 pub const i32 CURSOR_DISABLED = 2
 
+pub const i32 CURSOR_SHAPE_ARROW = 0
+pub const i32 CURSOR_SHAPE_IBEAM = 1
+pub const i32 CURSOR_SHAPE_CROSSHAIR = 2
+pub const i32 CURSOR_SHAPE_HAND = 3
+pub const i32 CURSOR_SHAPE_HRESIZE = 4
+pub const i32 CURSOR_SHAPE_VRESIZE = 5
+
+pub const i32 PRESENT_IMMEDIATE = 0
+pub const i32 PRESENT_FIFO = 1
+pub const i32 PRESENT_ADAPTIVE = -1
+
 // Common GLFW key codes
 pub const i32 KEY_SPACE = 32
 pub const i32 KEY_ESCAPE = 256

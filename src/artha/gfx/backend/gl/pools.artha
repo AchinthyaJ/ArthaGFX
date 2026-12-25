@@ -17,6 +17,7 @@ pub const i32 MAX_SAMPLERS = 64
 pub const i32 MAX_SHADERS = 64
 pub const i32 MAX_PIPELINES = 64
 pub const i32 MAX_FRAMEBUFFERS = 32
+pub const i32 MAX_SYNCS = 64
 
 pub struct BufferSlot:
     pub bool alive
@@ -34,8 +35,10 @@ pub struct TextureSlot:
     pub bool retired
     pub u32 gen
     pub u32 gl_id
+    pub u32 gl_target
     pub i32 width
     pub i32 height
+    pub i32 depth
     pub TextureFormat format
     pub usize est_bytes
 
@@ -74,6 +77,15 @@ pub struct FramebufferSlot:
     pub bool retired
     pub u32 gen
     pub u32 gl_id
+    pub u32 color_rbo
+    pub u32 depth_rbo
+    pub i32 msaa_samples
+
+pub struct SyncSlot:
+    pub bool alive
+    pub bool retired
+    pub u32 gen
+    pub u64 gl_sync
 
 pub fn u32 next_gen_or_retire(u32 current_gen, inout bool retired_out):
     if(current_gen >= MAX_HANDLE_GEN):
@@ -97,12 +109,15 @@ pub struct GlPools:
     pub i32 pipelines_hwm
     pub *mut FramebufferSlot framebuffers
     pub i32 framebuffers_hwm
+    pub *mut SyncSlot syncs
+    pub i32 syncs_hwm
     pub u64 live_buffers
     pub u64 live_textures
     pub u64 live_samplers
     pub u64 live_shaders
     pub u64 live_pipelines
     pub u64 live_framebuffers
+    pub u64 live_syncs
     pub u64 total_created_buffers
     pub u64 total_destroyed_buffers
     pub u64 est_buffer_bytes
@@ -117,6 +132,7 @@ impl GlPools:
             *mut ShaderSlot shs = calloc(MAX_SHADERS as usize, size_of::[ShaderSlot]()) as *mut ShaderSlot
             *mut PipelineSlot pipes = calloc(MAX_PIPELINES as usize, size_of::[PipelineSlot]()) as *mut PipelineSlot
             *mut FramebufferSlot fbos = calloc(MAX_FRAMEBUFFERS as usize, size_of::[FramebufferSlot]()) as *mut FramebufferSlot
+            *mut SyncSlot syncs = calloc(MAX_SYNCS as usize, size_of::[SyncSlot]()) as *mut SyncSlot
             return GlPools(
                 device_id: device_id,
                 buffers: bufs,
@@ -132,12 +148,15 @@ impl GlPools:
                 pipelines_hwm: 0,
                 framebuffers: fbos,
                 framebuffers_hwm: 0,
+                syncs: syncs,
+                syncs_hwm: 0,
                 live_buffers: 0u64,
                 live_textures: 0u64,
                 live_samplers: 0u64,
                 live_shaders: 0u64,
                 live_pipelines: 0u64,
                 live_framebuffers: 0u64,
+                live_syncs: 0u64,
                 total_created_buffers: 0u64,
                 total_destroyed_buffers: 0u64,
                 est_buffer_bytes: 0u64,
@@ -164,6 +183,9 @@ impl GlPools:
             if(!self.framebuffers.is_null()):
                 free(self.framebuffers as *mut u8)
                 self.framebuffers = 0 as *mut FramebufferSlot
+            if(!self.syncs.is_null()):
+                free(self.syncs as *mut u8)
+                self.syncs = 0 as *mut SyncSlot
 
     pub fn BufferSlot get_buffer(self, i32 idx):
         unsafe:
@@ -212,6 +234,14 @@ impl GlPools:
     pub fn set_framebuffer(inout self, i32 idx, FramebufferSlot s):
         unsafe:
             *(self.framebuffers.add(idx as usize)) = s
+
+    pub fn SyncSlot get_sync(self, i32 idx):
+        unsafe:
+            return *(self.syncs.add(idx as usize))
+
+    pub fn set_sync(inout self, i32 idx, SyncSlot s):
+        unsafe:
+            *(self.syncs.add(idx as usize)) = s
 
     pub fn bool valid_buffer(self, BufferHandle h):
         if(self.buffers.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
@@ -267,5 +297,14 @@ impl GlPools:
         FramebufferSlot s = self.get_framebuffer(idx)
         return s.alive and s.gen == meta_gen(h.meta)
 
+    pub fn bool valid_sync(self, SyncHandle h):
+        if(self.syncs.is_null() or !h.is_valid() or meta_device_id(h.meta) != self.device_id):
+            return false
+        i32 idx = h.slot as i32
+        if(idx < 0 or idx >= self.syncs_hwm):
+            return false
+        SyncSlot s = self.get_sync(idx)
+        return s.alive and s.gen == meta_gen(h.meta)
+
     pub fn u64 total_live(self):
-        return self.live_buffers + self.live_textures + self.live_samplers + self.live_shaders + self.live_pipelines + self.live_framebuffers
+        return self.live_buffers + self.live_textures + self.live_samplers + self.live_shaders + self.live_pipelines + self.live_framebuffers + self.live_syncs

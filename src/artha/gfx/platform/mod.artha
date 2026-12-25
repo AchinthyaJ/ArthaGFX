@@ -243,6 +243,48 @@ impl Window:
         unsafe:
             agfx_win_set_cursor_mode(self.window_id, self.ctx_gen, mode)
 
+    pub fn set_cursor_shape(inout self, i32 shape):
+        unsafe:
+            agfx_win_set_cursor_shape(self.window_id, self.ctx_gen, shape)
+
+    pub fn bool is_focused(self):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_is_focused(self.window_id, self.ctx_gen) != 0
+
+    pub fn bool is_iconified(self):
+        if(self.window_id == 0u32):
+            return false
+        unsafe:
+            return agfx_win_is_iconified(self.window_id, self.ctx_gen) != 0
+
+    pub fn set_present_mode(inout self, i32 mode):
+        unsafe:
+            agfx_win_set_present_mode(self.window_id, self.ctx_gen, mode)
+
+    pub fn set_clipboard_text(self, str text):
+        if(self.window_id == 0u32):
+            return
+        unsafe:
+            *mut u8 ctxt = to_cstr_checked(text)
+            if(ctxt.is_null()):
+                return
+            agfx_clipboard_set(ctxt as *const u8)
+            free(ctxt)
+
+    pub fn *const u8 clipboard_text_cstr(self):
+        unsafe:
+            return agfx_clipboard_get()
+
+    pub fn i32 monitor_count(self):
+        unsafe:
+            return agfx_get_monitor_count()
+
+    pub fn bool primary_video_mode(self, inout RawVideoMode out_mode):
+        unsafe:
+            return agfx_get_primary_video_mode(addr_of_mut(out_mode)) != 0
+
     pub fn bool key_down(self, i32 key):
         if(self.window_id == 0u32):
             return false

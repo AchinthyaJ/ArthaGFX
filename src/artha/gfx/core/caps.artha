@@ -14,8 +14,15 @@ pub struct BackendCaps:
     pub bool has_timer_query
     pub bool has_anisotropy
     pub bool has_clip_control
+    pub bool has_compute
+    pub bool has_program_binary
+    pub bool has_sync
+    pub bool has_draw_indirect
     pub i32 max_texture_size
     pub i32 max_texture_units
+    pub i32 max_array_texture_layers
+    pub i32 max_3d_texture_size
+    pub i32 max_cube_map_texture_size
     pub i32 max_ubo_size
     pub i32 max_ubo_bindings
     pub i32 ubo_offset_align
@@ -40,8 +47,15 @@ impl BackendCaps:
             has_timer_query: false,
             has_anisotropy: false,
             has_clip_control: false,
+            has_compute: false,
+            has_program_binary: false,
+            has_sync: false,
+            has_draw_indirect: false,
             max_texture_size: 0,
             max_texture_units: 0,
+            max_array_texture_layers: 0,
+            max_3d_texture_size: 0,
+            max_cube_map_texture_size: 0,
             max_ubo_size: 0,
             max_ubo_bindings: 0,
             ubo_offset_align: 256,

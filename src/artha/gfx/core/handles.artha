@@ -50,6 +50,11 @@ pub struct FramebufferHandle:
     pub u32 slot
     pub u32 meta
 
+#[repr(C)]
+pub struct SyncHandle:
+    pub u32 slot
+    pub u32 meta
+
 impl BufferHandle:
     pub fn BufferHandle invalid():
         return BufferHandle(slot: 0u32, meta: 0u32)
@@ -112,6 +117,16 @@ impl FramebufferHandle:
 
     pub fn bool is_default(self):
         return self.slot == DEFAULT_FBO_SENTINEL and self.meta == DEFAULT_FBO_SENTINEL
+
+    pub fn bool is_valid(self):
+        return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8
+
+impl SyncHandle:
+    pub fn SyncHandle invalid():
+        return SyncHandle(slot: 0u32, meta: 0u32)
+
+    pub fn SyncHandle from_parts(u32 slot, u8 device_id, u32 gen):
+        return SyncHandle(slot: slot, meta: pack_meta(device_id, gen))
 
     pub fn bool is_valid(self):
         return self.meta != 0u32 and meta_gen(self.meta) != 0u32 and meta_device_id(self.meta) != 0u8

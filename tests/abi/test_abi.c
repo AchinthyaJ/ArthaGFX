@@ -29,6 +29,8 @@ int main(void) {
     _Static_assert(sizeof(AgfxWindowInfo) == 12, "AgfxWindowInfo must be 12 bytes");
     _Static_assert(sizeof(AgfxGlInfo) == 16, "AgfxGlInfo must be 16 bytes");
     _Static_assert(sizeof(AgfxGlCaps) == 88, "AgfxGlCaps must be 88 bytes");
+    _Static_assert(sizeof(AgfxGlCapsExt) == 28, "AgfxGlCapsExt must be 28 bytes");
+    _Static_assert(sizeof(AgfxVideoMode) == 16, "AgfxVideoMode must be 16 bytes");
     _Static_assert(sizeof(AgfxDebugMsg) == 272, "AgfxDebugMsg must be 272 bytes");
 
     if (artha_sizeof_raw_event() != sizeof(AgfxRawEvent)) return 1;

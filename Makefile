@@ -5,11 +5,12 @@ LDFLAGS  ?= -fuse-ld=mold
 CFLAGS   := -O2 -Wall -Wextra -Werror -std=c11 -I$(CURDIR)/native
 LIBS     := -lglfw -lGL -lm -ldl -lpthread
 
-BUILD_DIR := build
+BUILD_DIR := builds
 SHIM_OBJ  := $(BUILD_DIR)/artha_gfx_shim.o
+SHIM_LIB  := $(BUILD_DIR)/libartha_gfx_shim.a
 STDLIB    := $(CURDIR)/src
 
-.PHONY: all shim clear triangle cube voxel test-unit test-abi test-integration test-phase2 test-phase3 test-voxel bench-build bench-c bench-artha clean
+.PHONY: all shim lib clear triangle cube voxel test-unit test-abi test-integration test-phase2 test-phase3 test-essentials test-voxel bench-build bench-c bench-artha clean
 
 all: clear triangle cube
 
@@ -20,6 +21,11 @@ $(SHIM_OBJ): native/artha_gfx_shim.c native/artha_gfx_shim.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c native/artha_gfx_shim.c -o $(SHIM_OBJ)
 
 shim: $(SHIM_OBJ)
+
+$(SHIM_LIB): $(SHIM_OBJ)
+	ar rcs $(SHIM_LIB) $(SHIM_OBJ)
+
+lib: $(SHIM_LIB)
 
 clear: $(SHIM_OBJ)
 	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) examples/01_clear/main.artha --opt=$(OPT) --verify-ir --emit-obj -o $(BUILD_DIR)/clear.o
@@ -66,6 +72,11 @@ test-phase3: $(SHIM_OBJ)
 	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) tests/integration/test_phase3.artha --opt=$(OPT) --verify-ir --emit-obj -o $(BUILD_DIR)/test_phase3.o
 	$(CC) $(LDFLAGS) $(BUILD_DIR)/test_phase3.o $(SHIM_OBJ) $(LIBS) -o $(BUILD_DIR)/test_phase3
 	./$(BUILD_DIR)/test_phase3
+
+test-essentials: $(SHIM_OBJ)
+	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) tests/integration/test_api_essentials.artha --opt=$(OPT) --verify-ir --emit-obj -o $(BUILD_DIR)/test_api_essentials.o
+	$(CC) $(LDFLAGS) $(BUILD_DIR)/test_api_essentials.o $(SHIM_OBJ) $(LIBS) -o $(BUILD_DIR)/test_api_essentials
+	./$(BUILD_DIR)/test_api_essentials
 
 bench-build: $(SHIM_OBJ)
 	$(CC) -O3 -march=skylake -Wall -Wextra -Werror -std=c11 -I$(CURDIR)/native benchmarks/ref_c_gl/bench_all.c $(SHIM_OBJ) $(LDFLAGS) $(LIBS) -o $(BUILD_DIR)/bench_c_gl

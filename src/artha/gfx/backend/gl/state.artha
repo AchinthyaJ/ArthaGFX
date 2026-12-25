@@ -29,6 +29,12 @@ pub struct GlState:
     pub i32 cull_enabled
     pub u32 cull_mode
     pub i32 blend_enabled
+    pub i32 blend_mode_tag
+    pub i32 scissor_enabled
+    pub i32 stencil_enabled
+    pub i32 srgb_fb_enabled
+    pub i32 poly_offset_enabled
+    pub u32 polygon_mode_gl
     pub i32 clear_color_valid
     pub Color clear_color
     pub i32 clear_depth_valid
@@ -56,6 +62,12 @@ impl GlState:
             cull_enabled: -1,
             cull_mode: SENTINEL_U32,
             blend_enabled: -1,
+            blend_mode_tag: -1,
+            scissor_enabled: -1,
+            stencil_enabled: -1,
+            srgb_fb_enabled: -1,
+            poly_offset_enabled: -1,
+            polygon_mode_gl: SENTINEL_U32,
             clear_color_valid: 0,
             clear_color: Color.black(),
             clear_depth_valid: 0,
@@ -86,6 +98,12 @@ impl GlState:
         self.cull_enabled = -1
         self.cull_mode = SENTINEL_U32
         self.blend_enabled = -1
+        self.blend_mode_tag = -1
+        self.scissor_enabled = -1
+        self.stencil_enabled = -1
+        self.srgb_fb_enabled = -1
+        self.poly_offset_enabled = -1
+        self.polygon_mode_gl = SENTINEL_U32
         self.clear_color_valid = 0
         self.clear_depth_valid = 0
 
@@ -178,19 +196,93 @@ impl GlState:
             self.cull_mode = face
 
     pub fn set_blend_alpha(inout self, bool enabled):
+        if(enabled):
+            self.set_blend_mode(BlendMode.Alpha)
+        else:
+            self.set_blend_mode(BlendMode.Opaque)
+
+    pub fn set_blend_mode(inout self, BlendMode mode):
+        i32 tag = 0
+        match(mode):
+            case BlendMode.Opaque:
+                tag = 0
+            case BlendMode.Alpha:
+                tag = 1
+            case BlendMode.Additive:
+                tag = 2
+            case BlendMode.PremultipliedAlpha:
+                tag = 3
+            case BlendMode.Multiply:
+                tag = 4
+        if(self.blend_mode_tag == tag):
+            return
+        unsafe:
+            if(tag == 0):
+                agfx_gl_disable(GL_BLEND)
+                self.blend_enabled = 0
+            else:
+                agfx_gl_enable(GL_BLEND)
+                agfx_gl_blend_equation(GL_FUNC_ADD)
+                if(tag == 1):
+                    agfx_gl_blend_func_separate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+                if(tag == 2):
+                    agfx_gl_blend_func_separate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE)
+                if(tag == 3):
+                    agfx_gl_blend_func_separate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+                if(tag == 4):
+                    agfx_gl_blend_func_separate(GL_DST_COLOR, GL_ZERO, GL_DST_COLOR, GL_ZERO)
+                self.blend_enabled = 1
+        self.blend_mode_tag = tag
+
+    pub fn set_scissor(inout self, bool enabled, i32 x, i32 y, i32 w, i32 h):
         i32 v = 0
         if(enabled):
             v = 1
-        if(self.blend_enabled != v):
+        if(self.scissor_enabled != v):
             unsafe:
                 if(enabled):
-                    agfx_gl_enable(GL_BLEND)
-                    agfx_gl_blend_func_separate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+                    agfx_gl_enable(GL_SCISSOR_TEST)
                 else:
-                    agfx_gl_disable(GL_BLEND)
-            self.blend_enabled = v
+                    agfx_gl_disable(GL_SCISSOR_TEST)
+            self.scissor_enabled = v
+        if(enabled):
+            unsafe:
+                agfx_gl_scissor(x, y, w, h)
 
-    pub fn bind_texture_2d(inout self, u32 unit, u32 tex_id, u32 sampler_id, inout FrameStats stats):
+    pub fn set_srgb_framebuffer(inout self, bool enabled):
+        i32 v = 0
+        if(enabled):
+            v = 1
+        if(self.srgb_fb_enabled != v):
+            unsafe:
+                if(enabled):
+                    agfx_gl_enable(GL_FRAMEBUFFER_SRGB)
+                else:
+                    agfx_gl_disable(GL_FRAMEBUFFER_SRGB)
+            self.srgb_fb_enabled = v
+
+    pub fn set_polygon_mode(inout self, u32 mode_gl):
+        if(self.polygon_mode_gl != mode_gl):
+            unsafe:
+                agfx_gl_polygon_mode(GL_FRONT_AND_BACK, mode_gl)
+            self.polygon_mode_gl = mode_gl
+
+    pub fn set_polygon_offset(inout self, bool enabled, f32 factor, f32 units):
+        i32 v = 0
+        if(enabled):
+            v = 1
+        if(self.poly_offset_enabled != v):
+            unsafe:
+                if(enabled):
+                    agfx_gl_enable(GL_POLYGON_OFFSET_FILL)
+                else:
+                    agfx_gl_disable(GL_POLYGON_OFFSET_FILL)
+            self.poly_offset_enabled = v
+        if(enabled):
+            unsafe:
+                agfx_gl_polygon_offset(factor, units)
+
+    pub fn bind_texture_target(inout self, u32 unit, u32 target, u32 tex_id, u32 sampler_id, inout FrameStats stats):
         if((unit as i32) >= MAX_TEX_UNITS):
             return
         i32 ui = unit as i32
@@ -201,7 +293,7 @@ impl GlState:
                     agfx_gl_active_texture(GL_TEXTURE0 + unit)
                 self.active_tex_unit = unit
             unsafe:
-                agfx_gl_bind_texture(GL_TEXTURE_2D, tex_id)
+                agfx_gl_bind_texture(target, tex_id)
             self.bound_tex[ui] = tex_id
             changed = true
         if(self.bound_sampler[ui] != sampler_id):
@@ -211,6 +303,9 @@ impl GlState:
             changed = true
         if(changed):
             stats.state_changes_texture += 1u64
+
+    pub fn bind_texture_2d(inout self, u32 unit, u32 tex_id, u32 sampler_id, inout FrameStats stats):
+        self.bind_texture_target(unit, GL_TEXTURE_2D, tex_id, sampler_id, stats)
 
     pub fn set_clear_color(inout self, Color c):
         if(self.clear_color_valid == 0 or self.clear_color.r != c.r or self.clear_color.g != c.g or self.clear_color.b != c.b or self.clear_color.a != c.a):

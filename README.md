@@ -8,11 +8,11 @@ ArthaGFX is a graphics library, not a game engine. Scene graphs, ECS, physics, a
 
 ## Overview
 
-- **Platform (`artha.gfx.platform`)** — GLFW 3.5+ windowing, HiDPI framebuffer sizing, keyboard/mouse/cursor input, fullscreen/vsync control, and a fixed-size polled event ring buffer (Wayland/EGL and X11/GLX).
+- **Platform (`artha.gfx.platform`)** — GLFW 3.5+ windowing, HiDPI framebuffer sizing and content scale, keyboard/mouse/cursor input, standard cursor shapes, focus/iconify queries, clipboard, monitor/video-mode queries, present-mode/fullscreen control, and a fixed-size polled event ring buffer (Wayland/EGL and X11/GLX).
 - **Math (`artha.gfx.math`)** — Standalone right-handed, column-major `f32` math (`Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4`, `Quat`, `Aabb`, `Sphere`, `Plane`, `Frustum`, `look_at_rh`, and OpenGL/Vulkan projection helpers).
-- **Graphics Core (`artha.gfx.core`)** — Backend-independent descriptors, `BackendCaps`, `FrameStats`, and 8-byte generation-checked typed handles (`BufferHandle`, `TextureHandle`, `SamplerHandle`, `ShaderHandle`, `PipelineHandle`, `FramebufferHandle`).
-- **OpenGL Backend (`artha.gfx.backend.gl`)** — Shadowed state cache, `calloc`-backed slot pools with shader refcounting, buffers, textures, samplers, GLSL shaders, uniforms/UBOs/SSBOs, pipelines/VAOs, offscreen framebuffers, instanced and base-vertex draws, orphan and persistent coherent uploads (`GL_ARB_buffer_storage`), non-stalling `GL_TIME_ELAPSED` timer ring, and an opt-in native GL escape hatch.
-- **High-Level Helpers (`artha.gfx.render`)** — `Camera`, `Mesh`, `Material`, `RenderTarget`, basic cube/checkerboard primitives, `VertexBatchP3N3U2` for CPU geometry batching, and `InstanceRing4f` for multi-buffered persistent-coherent instanced streaming.
+- **Graphics Core (`artha.gfx.core`)** — Backend-independent descriptors, `BackendCaps`, `FrameStats`, `ColorMask`, `StencilState`, `BlendMode`, `PolygonMode`, `TextureType`, HDR/float/uint formats, packed/integer `VertexFormat`, indirect draw command structs, and 8-byte generation-checked typed handles (`BufferHandle`, `TextureHandle`, `SamplerHandle`, `ShaderHandle`, `PipelineHandle`, `FramebufferHandle`, `SyncHandle`).
+- **OpenGL Backend (`artha.gfx.backend.gl`)** — Shadowed state cache (scissor, color mask, stencil, blend modes, polygon mode/offset, sRGB), `calloc`-backed slot pools with shader refcounting, buffers, 2D/2D-array/3D/cubemap/HDR textures, border/shadow-compare samplers, GLSL & optional compute shaders, program binary caching, uniforms (`f32`/`i32`/`u32`/`vec2`/`vec3`/`vec4`/`mat3`/`mat4`/arrays/UBOs/SSBOs), pipelines/VAOs (including integer attributes), MRT & MSAA framebuffers with blit/readback, fence sync, instanced and indirect/MDI draws, orphan and persistent coherent uploads (`GL_ARB_buffer_storage`), non-stalling `GL_TIME_ELAPSED` timer ring, and an opt-in native GL escape hatch.
+- **High-Level Helpers (`artha.gfx.render`)** — `Camera`, `Mesh`, `Material`, `RenderTarget`, basic cube/checkerboard primitives, `VertexBatchP3N3U2` for CPU geometry batching, and fence-synced `InstanceRing4f` for multi-buffered persistent-coherent instanced streaming.
 
 A minimal C shim (`native/artha_gfx_shim.{h,c}`) handles OpenGL function loading via `glfwGetProcAddress` and GLFW/`GL_KHR_debug` callback bridging where `arthac 0.2.0` lacks function pointers, callbacks, and mutable module globals. All pools, state tracking, math, and rendering logic live in Artha.
 
@@ -37,20 +37,50 @@ Independent modules:
 - **Toolchain:** `clang`, `make`, `mold` (or `ld.lld` / `ld`)
 - **System libraries:** GLFW 3.5+, GLVND `libGL` (`<GL/glcorearb.h>`), `libm`, `libdl`, `libpthread` (Wayland and/or X11)
 
-## Building & Running
+## Installing Globally
+
+```sh
+./install.sh
+```
+
+This builds `libartha_gfx_shim.a`, installs the `artha.gfx.*` modules, and puts the `artha-gfx` CLI helper in `~/.local/bin` so you can compile and run ArthaGFX programs from any directory:
+
+```sh
+artha-gfx build main.artha -o app
+./app
+# or build & run in one step
+artha-gfx run main.artha --opt=o2
+```
+
+See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) for prerequisites, custom prefixes, and uninstall instructions.
+
+## Project Layout
+
+```text
+src/artha/gfx/   Library source (platform, math, core, OpenGL backend, render helpers)
+native/          Minimal C shim for OpenGL loading & GLFW callbacks
+examples/        Runnable examples (clear, triangle, cube, voxel demo)
+tests/           Unit, ABI, and OpenGL integration tests
+benchmarks/      Matched C/OpenGL vs ArthaGFX benchmarks and results
+builds/          Generated build outputs (ignored by git)
+docs/            User guides and API reference
+install.sh       Global installer and `artha-gfx` helper generator
+```
+
+## Building & Running (From Source)
 
 ```sh
 # Build all examples (clear, triangle, cube)
 make all
 
 # Run examples
-./build/clear
-./build/triangle
-./build/cube
+./builds/clear
+./builds/triangle
+./builds/cube
 
 # Build & run isolated voxel demo (camera/movement, texture atlas, chunk meshing)
 make voxel
-./build/voxel
+./builds/voxel
 # Controls: WASD fly, Space/E up, Shift/Q down, Arrows or M/Tab mouse-look, R reset, Esc exit
 ```
 
@@ -62,18 +92,19 @@ make test-abi           # #[repr(C)] layout & SysV AMD64 roundtrip (ASan + UBSan
 make test-integration   # Real OpenGL context, triangle pixels, shader errors, 20x cycles
 make test-phase2        # Handles, state cache, FBO, UV quad, depth-tested cube
 make test-phase3        # Instancing, upload modes, batching, SSBO gating, 2k churn
+make test-essentials    # Scissor, color mask, stencil, MRT, MSAA/blit, arrays/3D/cube, fences, compute, program binary
 ```
 
 ### Benchmarks
 
 ```sh
 make bench-build
-./build/bench_c_gl
-./build/bench_artha
+./builds/bench_c_gl
+./builds/bench_artha
 
 # NVIDIA PRIME (X11/GLX)
-AGFX_FORCE_X11=1 prime-run ./build/bench_c_gl
-AGFX_FORCE_X11=1 prime-run ./build/bench_artha
+AGFX_FORCE_X11=1 prime-run ./builds/bench_c_gl
+AGFX_FORCE_X11=1 prime-run ./builds/bench_artha
 ```
 
 Matched C/OpenGL comparison results are recorded in [benchmarks/results/2026-12-25_phase3.md](benchmarks/results/2026-12-25_phase3.md).
@@ -115,7 +146,7 @@ fn i32 main():
     return 0
 ```
 
-Compile with `ARTHA_STDLIB="$(pwd)/src" arthac app.artha --opt=o2 --verify-ir --emit-obj -o app.o` and link against `build/artha_gfx_shim.o -lglfw -lGL -lm -ldl -lpthread`.
+Compile globally with `artha-gfx build app.artha -o app` (after `./install.sh`), or from source with `ARTHA_STDLIB="$(pwd)/src" arthac app.artha --opt=o2 --verify-ir --emit-obj -o app.o` and link against `builds/artha_gfx_shim.o -lglfw -lGL -lm -ldl -lpthread`.
 
 ## Syntax & Usage
 
@@ -214,19 +245,11 @@ ring.close(dev)
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — Engineering rules, Artha-first policy, compiler constraints, and testing standards
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Layering, module layout, diagrams, and compiler capabilities
-- [docs/API.md](docs/API.md) — Public high-level and low-level API specifications
-- [docs/PLATFORM.md](docs/PLATFORM.md) — GLFW integration, Wayland/X11, HiDPI, and input ring buffer
-- [docs/OPENGL.md](docs/OPENGL.md) — OpenGL 3.3+ backend, loader, capability detection, and state cache
-- [docs/VULKAN.md](docs/VULKAN.md) — Planned Vulkan backend design and integration seams
-- [docs/RESOURCES.md](docs/RESOURCES.md) — Resource ownership, typed handles, pools, and lifetime rules
-- [docs/MATH.md](docs/MATH.md) — Math types, coordinate conventions, and matrix layout
-- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — Performance principles and profiling approach
-- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) — Benchmark workloads and measurement protocol
-- [docs/TESTING.md](docs/TESTING.md) — Unit, ABI, integration, and stress testing matrix
-- [docs/DECISIONS.md](docs/DECISIONS.md) — Architectural decision records
-- [docs/ROADMAP.md](docs/ROADMAP.md) — Milestone plan
+- [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) — Installation, first program, and troubleshooting
+- [docs/API.md](docs/API.md) — Public API reference for windows, rendering, textures, framebuffers, and helpers
+- [docs/MATH.md](docs/MATH.md) — Coordinate conventions, vectors, matrices, quaternions, and camera math
+- [docs/PLATFORM.md](docs/PLATFORM.md) — Wayland/X11, HiDPI, input, cursors, clipboard, and hybrid GPU usage
+- [AGENTS.md](AGENTS.md) — Engineering rules and compiler constraints for contributors
 
 # Transparency
 This project uses AI

@@ -15,6 +15,7 @@ pub struct InstanceRing4f:
     pub usize frame_slots
     pub usize cur_frame
     pub usize count
+    pub SyncHandle[4] fences
     pub bool valid
 
 impl InstanceRing4f:
@@ -26,12 +27,18 @@ impl InstanceRing4f:
             frame_slots: 0usize,
             cur_frame: 0usize,
             count: 0usize,
+            fences: [SyncHandle.invalid(); 4],
             valid: false
         )
 
-    // Allocates `frame_slots` (e.g. 3) ring slices of `max_instances * 16` bytes.
+    // Allocates `frame_slots` (1..=4, e.g. 3) ring slices of `max_instances * 16` bytes.
     pub fn InstanceRing4f create(inout GlDevice dev, usize max_instances, usize frame_slots):
-        usize total_bytes = max_instances * frame_slots * 16usize
+        usize slots = frame_slots
+        if(slots == 0usize):
+            slots = 1usize
+        if(slots > 4usize):
+            slots = 4usize
+        usize total_bytes = max_instances * slots * 16usize
         match(dev.create_persistent_buffer(BufferDesc.vertex(BufferUsage.Stream, total_bytes))):
             case Result::[BufferHandle, GfxError].Ok(h):
                 *mut u8 ptr = dev.persistent_ptr(h)
@@ -42,9 +49,10 @@ impl InstanceRing4f:
                     buffer: h,
                     mapped: ptr as *mut f32,
                     cap_instances: max_instances,
-                    frame_slots: frame_slots,
+                    frame_slots: slots,
                     cur_frame: 0usize,
                     count: 0usize,
+                    fences: [SyncHandle.invalid(); 4],
                     valid: true
                 )
             case Result::[BufferHandle, GfxError].Err(_e):
@@ -55,6 +63,34 @@ impl InstanceRing4f:
             return
         self.cur_frame = (self.cur_frame + 1usize) % self.frame_slots
         self.count = 0usize
+
+    // Race-free frame advance: waits on the slot's prior GPU fence before CPU overwrites.
+    pub fn SyncStatus begin_frame_fenced(inout self, inout GlDevice dev, u64 timeout_ns):
+        if(!self.valid):
+            return SyncStatus.Failed
+        self.cur_frame = (self.cur_frame + 1usize) % self.frame_slots
+        self.count = 0usize
+        SyncHandle fh = self.fences[self.cur_frame as i32]
+        if(fh.is_valid()):
+            SyncStatus st = dev.wait_fence(fh, timeout_ns)
+            dev.destroy_fence(fh)
+            self.fences[self.cur_frame as i32] = SyncHandle.invalid()
+            return st
+        return SyncStatus.Signaled
+
+    // Signals completion of GPU reads from the current ring slice.
+    pub fn end_frame_fenced(inout self, inout GlDevice dev):
+        if(!self.valid):
+            return
+        SyncHandle prev = self.fences[self.cur_frame as i32]
+        if(prev.is_valid()):
+            dev.destroy_fence(prev)
+            self.fences[self.cur_frame as i32] = SyncHandle.invalid()
+        match(dev.create_fence()):
+            case Result::[SyncHandle, GfxError].Ok(fh):
+                self.fences[self.cur_frame as i32] = fh
+            case Result::[SyncHandle, GfxError].Err(_e):
+                return
 
     pub fn push(inout self, f32 x, f32 y, f32 z, f32 w):
         if(!self.valid or self.count >= self.cap_instances):
@@ -72,6 +108,13 @@ impl InstanceRing4f:
 
     pub fn close(inout self, inout GlDevice dev):
         if(self.valid):
+            i32 i = 0
+            while(i < 4):
+                SyncHandle fh = self.fences[i]
+                if(fh.is_valid()):
+                    dev.destroy_fence(fh)
+                    self.fences[i] = SyncHandle.invalid()
+                i += 1
             dev.destroy_buffer(self.buffer)
             self.buffer = BufferHandle.invalid()
             self.mapped = 0 as *mut f32

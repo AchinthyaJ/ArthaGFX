@@ -1,0 +1,11 @@
+# Build outputs
+builds/
+build/
+*.o
+*.a
+*.so
+
+# Editor / OS clutter
+.DS_Store
+*.swp
+*~
