@@ -228,5 +228,5 @@ ring.close(dev)
 - [docs/DECISIONS.md](docs/DECISIONS.md) — Architectural decision records
 - [docs/ROADMAP.md](docs/ROADMAP.md) — Milestone plan
 
-#Transparency
+# Transparency
 This project uses AI
