@@ -12,7 +12,7 @@ ArthaGFX is a graphics library, not a game engine. Scene graphs, ECS, physics, a
 - **Math (`artha.gfx.math`)** — Standalone right-handed, column-major `f32` math (`Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4`, `Quat`, `Aabb`, `Sphere`, `Plane`, `Frustum`, `look_at_rh`, and OpenGL/Vulkan projection helpers).
 - **Graphics Core (`artha.gfx.core`)** — Backend-independent descriptors, `BackendCaps`, `FrameStats`, and 8-byte generation-checked typed handles (`BufferHandle`, `TextureHandle`, `SamplerHandle`, `ShaderHandle`, `PipelineHandle`, `FramebufferHandle`).
 - **OpenGL Backend (`artha.gfx.backend.gl`)** — Shadowed state cache, `calloc`-backed slot pools with shader refcounting, buffers, textures, samplers, GLSL shaders, uniforms/UBOs/SSBOs, pipelines/VAOs, offscreen framebuffers, instanced and base-vertex draws, orphan and persistent coherent uploads (`GL_ARB_buffer_storage`), non-stalling `GL_TIME_ELAPSED` timer ring, and an opt-in native GL escape hatch.
-- **High-Level Helpers (`artha.gfx.render`)** — `Camera`, `Mesh`, `Material`, `RenderTarget`, basic cube/checkerboard primitives, and `VertexBatchP3N3U2` for CPU geometry batching.
+- **High-Level Helpers (`artha.gfx.render`)** — `Camera`, `Mesh`, `Material`, `RenderTarget`, basic cube/checkerboard primitives, `VertexBatchP3N3U2` for CPU geometry batching, and `InstanceRing4f` for multi-buffered persistent-coherent instanced streaming.
 
 A minimal C shim (`native/artha_gfx_shim.{h,c}`) handles OpenGL function loading via `glfwGetProcAddress` and GLFW/`GL_KHR_debug` callback bridging where `arthac 0.2.0` lacks function pointers, callbacks, and mutable module globals. All pools, state tracking, math, and rendering logic live in Artha.
 
@@ -203,6 +203,13 @@ VertexBatchP3N3U2 batch = VertexBatchP3N3U2.with_capacity(1024usize, 2048usize)
 batch.push_cube_at(Vec3.new(0.0f32, 0.0f32, 0.0f32), 0.5f32)
 batch.reset()
 batch.close()
+
+InstanceRing4f ring = InstanceRing4f.create(dev, 500usize, 3usize)
+ring.begin_frame()
+ring.push(x, y, z, scale)
+dev.bind_instance_buffer(ring.buffer, inst_layout, ring.byte_offset())
+dev.draw_indexed_instanced(36u32, ring.count as u32, 0)
+ring.close(dev)
 ```
 
 ## Documentation

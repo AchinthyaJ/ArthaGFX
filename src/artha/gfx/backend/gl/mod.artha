@@ -449,15 +449,19 @@ impl GlDevice:
                 last = e
         return last
 
-    fn i32 find_free_buffer_slot(self):
+    // O(1) intrusive free-list pop; falls back to high-water mark bump.
+    fn i32 find_free_buffer_slot(inout self):
         if(self.pools.buffers.is_null()):
             return -1
-        i32 i = 0
-        while(i < MAX_BUFFERS):
-            BufferSlot s = self.pools.get_buffer(i)
-            if(!s.alive and !s.retired):
-                return i
-            i += 1
+        if(self.pools.buffer_free_head >= 0):
+            i32 idx = self.pools.buffer_free_head
+            BufferSlot fs = self.pools.get_buffer(idx)
+            self.pools.buffer_free_head = fs.next_free
+            return idx
+        if(self.pools.buffers_hwm < MAX_BUFFERS):
+            i32 idx = self.pools.buffers_hwm
+            self.pools.buffers_hwm = idx + 1
+            return idx
         return -1
 
     fn i32 find_free_texture_slot(self):
@@ -559,10 +563,8 @@ impl GlDevice:
         pl.set_buffer(slot, BufferSlot(
             alive: true, retired: false, gen: gen,
             gl_id: gl_id, gl_target: target, gl_usage: usage, size: desc.size,
-            mapped_ptr: 0 as *mut u8
+            mapped_ptr: 0 as *mut u8, next_free: -1
         ))
-        if(slot + 1 > pl.buffers_hwm):
-            pl.buffers_hwm = slot + 1
         pl.live_buffers += 1u64
         pl.total_created_buffers += 1u64
         pl.est_buffer_bytes += desc.size as u64
@@ -609,10 +611,8 @@ impl GlDevice:
         pl.set_buffer(slot, BufferSlot(
             alive: true, retired: false, gen: gen,
             gl_id: gl_id, gl_target: target, gl_usage: GL_STREAM_DRAW, size: desc.size,
-            mapped_ptr: mapped
+            mapped_ptr: mapped, next_free: -1
         ))
-        if(slot + 1 > pl.buffers_hwm):
-            pl.buffers_hwm = slot + 1
         pl.live_buffers += 1u64
         pl.total_created_buffers += 1u64
         pl.est_buffer_bytes += desc.size as u64
@@ -689,6 +689,9 @@ impl GlDevice:
             GlState st = self.state
             st.forget_buffer(gid)
             self.state = st
+            if(self.bound_vbo_slot0 == gid):
+                self.bound_vbo_slot0 = 0u32
+                self.bound_vbo_offset0 = 0usize
             unsafe:
                 if(!s.mapped_ptr.is_null()):
                     agfx_gl_bind_buffer(s.gl_target, gid)
@@ -702,6 +705,11 @@ impl GlDevice:
         s.gl_id = 0u32
         s.mapped_ptr = 0 as *mut u8
         GlPools pl = self.pools
+        if(!ret):
+            s.next_free = pl.buffer_free_head
+            pl.buffer_free_head = idx
+        else:
+            s.next_free = -1
         pl.set_buffer(idx, s)
         pl.live_buffers -= 1u64
         pl.total_destroyed_buffers += 1u64
@@ -920,6 +928,9 @@ impl GlDevice:
                 GlState st = self.state
                 st.forget_program(gid)
                 self.state = st
+                if(self.active_program_gl == gid):
+                    self.active_shader = ShaderHandle.invalid()
+                    self.active_program_gl = 0u32
                 unsafe:
                     agfx_gl_delete_program(gid)
             bool ret = false
@@ -958,20 +969,26 @@ impl GlDevice:
             return loc
 
     pub fn GfxError set_uniform_mat4(inout self, ShaderHandle h, i32 loc, Mat4 m):
+        if(self.in_pass and self.active_shader.slot == h.slot and self.active_shader.meta == h.meta):
+            unsafe:
+                agfx_gl_uniform_matrix4fv(loc, 1, 0u8, addr_of(m) as *const f32)
+            return GfxError.none()
         GfxError err = self.check_pass_ready()
         if(!err.is_ok()):
             return err
         if(!self.pools.valid_shader(h)):
             return GfxError.make(GfxErrorCode.InvalidHandle)
         u32 prog = self.pools.get_shader(h.slot as i32).gl_id
-        GlState st = self.state
-        FrameStats fs = self.stats
-        st.use_program(prog, fs)
-        self.state = st
-        self.stats = fs
-        f32[16] arr = m.m
+        if(self.state.bound_program != prog):
+            GlState st = self.state
+            FrameStats fs = self.stats
+            st.use_program(prog, fs)
+            self.state = st
+            self.stats = fs
+        self.active_shader = h
+        self.active_program_gl = prog
         unsafe:
-            agfx_gl_uniform_matrix4fv(loc, 1, 0u8, arr.as_ptr())
+            agfx_gl_uniform_matrix4fv(loc, 1, 0u8, addr_of(m) as *const f32)
         return GfxError.none()
 
     pub fn GfxError set_uniform_i32(inout self, ShaderHandle h, i32 loc, i32 v):
@@ -1111,6 +1128,8 @@ impl GlDevice:
         self.pools = pl
         if(self.active_pipeline.slot == h.slot and self.active_pipeline.meta == h.meta):
             self.active_pipeline = PipelineHandle.invalid()
+            self.active_shader = ShaderHandle.invalid()
+            self.active_program_gl = 0u32
         return GfxError.none()
 
     // --- Framebuffers ---
@@ -1251,6 +1270,9 @@ impl GlDevice:
         self.state = st
         self.stats = fs
         self.active_pipeline = h
+        self.active_shader = ShaderHandle.from_parts(p.shader_slot, self.pools.device_id, p.shader_gen)
+        self.active_program_gl = p.gl_program
+        self.active_topology_gl = map_topology(p.topology)
         self.bound_vbo_slot0 = 0u32
         self.bound_vbo_offset0 = 0usize
         self.stats.state_changes_pipeline += 1u64
@@ -1372,6 +1394,7 @@ impl GlDevice:
         st.bind_element_buffer(bs.gl_id)
         self.state = st
         self.active_index_type = idx_type
+        self.active_index_type_gl = map_index_type(idx_type)
         self.active_index_offset = byte_offset
         return GfxError.none()
 
@@ -1413,30 +1436,30 @@ impl GlDevice:
         return GfxError.none()
 
     pub fn GfxError draw(inout self, u32 vertex_count, u32 first_vertex):
-        GfxError err = self.check_ready()
-        if(!err.is_ok()):
-            return err
-        if(!self.pools.valid_pipeline(self.active_pipeline)):
-            return GfxError.make(GfxErrorCode.InvalidHandle)
-        PipelineSlot p = self.pools.get_pipeline(self.active_pipeline.slot as i32)
+        if(!self.in_pass):
+            GfxError err = self.check_ready()
+            if(!err.is_ok()):
+                return err
+            if(!self.pools.valid_pipeline(self.active_pipeline)):
+                return GfxError.make(GfxErrorCode.InvalidHandle)
         unsafe:
-            agfx_gl_draw_arrays(map_topology(p.topology), first_vertex as i32, vertex_count as i32)
+            agfx_gl_draw_arrays(self.active_topology_gl, first_vertex as i32, vertex_count as i32)
         self.stats.draw_calls += 1u64
         self.stats.triangles_submitted += (vertex_count / 3u32) as u64
         return GfxError.none()
 
     pub fn GfxError draw_indexed(inout self, u32 index_count, i32 base_vertex):
-        GfxError err = self.check_pass_ready()
-        if(!err.is_ok()):
-            return err
-        if(!self.pools.valid_pipeline(self.active_pipeline)):
-            return GfxError.make(GfxErrorCode.InvalidHandle)
-        PipelineSlot p = self.pools.get_pipeline(self.active_pipeline.slot as i32)
+        if(!self.in_pass):
+            GfxError err = self.check_ready()
+            if(!err.is_ok()):
+                return err
+            if(!self.pools.valid_pipeline(self.active_pipeline)):
+                return GfxError.make(GfxErrorCode.InvalidHandle)
         unsafe:
             agfx_gl_draw_elements_base_vertex(
-                map_topology(p.topology),
+                self.active_topology_gl,
                 index_count as i32,
-                map_index_type(self.active_index_type),
+                self.active_index_type_gl,
                 self.active_index_offset,
                 base_vertex
             )
@@ -1446,17 +1469,17 @@ impl GlDevice:
         return GfxError.none()
 
     pub fn GfxError draw_indexed_instanced(inout self, u32 index_count, u32 instance_count, i32 base_vertex):
-        GfxError err = self.check_ready()
-        if(!err.is_ok()):
-            return err
-        if(!self.pools.valid_pipeline(self.active_pipeline)):
-            return GfxError.make(GfxErrorCode.InvalidHandle)
-        PipelineSlot p = self.pools.get_pipeline(self.active_pipeline.slot as i32)
+        if(!self.in_pass):
+            GfxError err = self.check_ready()
+            if(!err.is_ok()):
+                return err
+            if(!self.pools.valid_pipeline(self.active_pipeline)):
+                return GfxError.make(GfxErrorCode.InvalidHandle)
         unsafe:
             agfx_gl_draw_elements_instanced_base_vertex(
-                map_topology(p.topology),
+                self.active_topology_gl,
                 index_count as i32,
-                map_index_type(self.active_index_type),
+                self.active_index_type_gl,
                 self.active_index_offset,
                 instance_count as i32,
                 base_vertex
@@ -1561,6 +1584,7 @@ impl GlDevice:
                 pl.live_buffers -= 1u64
                 pl.total_destroyed_buffers += 1u64
             i += 1
+        pl.buffer_free_head = -1
         pl.est_buffer_bytes = 0u64
         pl.est_texture_bytes = 0u64
         pl.free_backing()
@@ -1569,6 +1593,8 @@ impl GlDevice:
         st.invalidate()
         self.state = st
         self.active_pipeline = PipelineHandle.invalid()
+        self.active_shader = ShaderHandle.invalid()
+        self.active_program_gl = 0u32
         self.in_pass = false
         self.alive = false
 

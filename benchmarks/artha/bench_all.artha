@@ -18,6 +18,7 @@ import artha.gfx.backend.gl.gl_ffi
 import artha.gfx.backend.gl.timer
 import artha.gfx.render.mesh
 import artha.gfx.render.batch
+import artha.gfx.render.stream
 
 #[repr(C)]
 struct Timeval:
@@ -96,7 +97,7 @@ fn i32 main():
         puts(agfx_gl_get_string_ascii(GL_RENDERER))
         puts(agfx_gl_get_string_ascii(GL_VERSION))
         i32 ap = agfx_win_active_platform()
-        output("Platform={ap} (1=Wayland,2=X11) | VSync=OFF | opt=o2")
+        output("Platform={ap} (1=Wayland,2=X11) | VSync=OFF | opt=o3 --target-cpu=skylake")
     f64 bm01_ms = (t_bm01 as f64) / 1000000.0
     output("BM-01_startup | wall={bm01_ms} ms")
 
@@ -210,6 +211,7 @@ fn i32 main():
             dev.set_uniform_mat4(csh, loc_mvp, m)
             dev.draw_indexed(36u32, 0)
             d += 1
+        dev.end_pass()
         win.swap_buffers()
         if(f >= 60):
             unsafe:
@@ -303,12 +305,41 @@ fn i32 main():
         dev.bind_pipeline(ipipe)
         dev.set_uniform_mat4(ish, loc_vp, Mat4.identity())
         dev.draw_indexed_instanced(36u32, 10000u32, 0)
+        dev.end_pass()
         win.swap_buffers()
         if(f >= 60):
             unsafe:
                 *(samples.add((f - 60) as usize)) = monotonic_ns() - t0
         f += 1
     report_stats("BM-05_instanced_10k", samples, 300, 0u64, 1)
+
+    // BM-03b: Same 500 cubes via persistent-coherent InstanceRing4f (1 draw call vs 500!)
+    if(dev.caps.has_buffer_storage):
+        InstanceRing4f ring = InstanceRing4f.create(dev, 500usize, 3usize)
+        if(ring.valid):
+            f = 0
+            while(f < 360):
+                u64 t0 = monotonic_ns()
+                ring.begin_frame()
+                i32 d = 0
+                while(d < 500):
+                    ring.push((((d % 25) - 12) as f32) * 0.07f32, (((d / 25) - 10) as f32) * 0.07f32, 0.0f32, 1.0f32)
+                    d += 1
+                dev.begin_pass(RenderPassDesc.clear_default(fbw, fbh, Color.dark_slate(), true))
+                dev.bind_pipeline(ipipe)
+                dev.bind_vertex_buffer(cvbo, 0usize)
+                dev.bind_instance_buffer(ring.buffer, inst_ly, ring.byte_offset())
+                dev.bind_index_buffer(cebo, IndexType.U32, 0usize)
+                dev.set_uniform_mat4(ish, loc_vp, Mat4.identity())
+                dev.draw_indexed_instanced(36u32, 500u32, 0)
+                dev.end_pass()
+                win.swap_buffers()
+                if(f >= 60):
+                    unsafe:
+                        *(samples.add((f - 60) as usize)) = monotonic_ns() - t0
+                f += 1
+            report_stats("BM-03b_ring_inst500", samples, 300, 0u64, 1)
+            ring.close(dev)
 
     // BM-06: 4 MiB dynamic buffer uploads
     usize up_sz = 4usize * 1024usize * 1024usize
@@ -457,6 +488,7 @@ fn i32 main():
             dev.bind_index_buffer(ch_ebos[k], IndexType.U32, 0usize)
             dev.draw_indexed(ch_idx, 0)
             k += 1
+        dev.end_pass()
         win.swap_buffers()
         if(f >= 60):
             unsafe:

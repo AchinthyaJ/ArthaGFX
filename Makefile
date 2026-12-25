@@ -68,8 +68,8 @@ test-phase3: $(SHIM_OBJ)
 	./$(BUILD_DIR)/test_phase3
 
 bench-build: $(SHIM_OBJ)
-	$(CC) $(CFLAGS) benchmarks/ref_c_gl/bench_all.c $(SHIM_OBJ) $(LDFLAGS) $(LIBS) -o $(BUILD_DIR)/bench_c_gl
-	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) benchmarks/artha/bench_all.artha --opt=o2 --verify-ir --emit-obj -o $(BUILD_DIR)/bench_artha.o
+	$(CC) -O3 -march=skylake -Wall -Wextra -Werror -std=c11 -I$(CURDIR)/native benchmarks/ref_c_gl/bench_all.c $(SHIM_OBJ) $(LDFLAGS) $(LIBS) -o $(BUILD_DIR)/bench_c_gl
+	ARTHA_STDLIB="$(STDLIB)" $(ARTHAC) benchmarks/artha/bench_all.artha --opt=o3 --target-cpu=skylake --verify-ir --emit-obj -o $(BUILD_DIR)/bench_artha.o
 	$(CC) $(LDFLAGS) $(BUILD_DIR)/bench_artha.o $(SHIM_OBJ) $(LIBS) -o $(BUILD_DIR)/bench_artha
 
 bench-c: bench-build

@@ -1,0 +1,78 @@
+// Zero-copy persistent-coherent streaming instance ring (GL 4.4 / ARB_buffer_storage).
+// Lets applications submit hundreds or thousands of per-instance transforms with
+// 1 mapped write + 1 glDrawElementsInstancedBaseVertex call instead of N uniform+draw calls.
+
+import artha.core.option
+import artha.gfx.error
+import artha.gfx.core.handles
+import artha.gfx.core.types
+import artha.gfx.backend.gl
+
+pub struct InstanceRing4f:
+    pub BufferHandle buffer
+    pub *mut f32 mapped
+    pub usize cap_instances
+    pub usize frame_slots
+    pub usize cur_frame
+    pub usize count
+    pub bool valid
+
+impl InstanceRing4f:
+    pub fn InstanceRing4f invalid():
+        return InstanceRing4f(
+            buffer: BufferHandle.invalid(),
+            mapped: 0 as *mut f32,
+            cap_instances: 0usize,
+            frame_slots: 0usize,
+            cur_frame: 0usize,
+            count: 0usize,
+            valid: false
+        )
+
+    // Allocates `frame_slots` (e.g. 3) ring slices of `max_instances * 16` bytes.
+    pub fn InstanceRing4f create(inout GlDevice dev, usize max_instances, usize frame_slots):
+        usize total_bytes = max_instances * frame_slots * 16usize
+        match(dev.create_persistent_buffer(BufferDesc.vertex(BufferUsage.Stream, total_bytes))):
+            case Result::[BufferHandle, GfxError].Ok(h):
+                *mut u8 ptr = dev.persistent_ptr(h)
+                if(ptr.is_null()):
+                    dev.destroy_buffer(h)
+                    return InstanceRing4f.invalid()
+                return InstanceRing4f(
+                    buffer: h,
+                    mapped: ptr as *mut f32,
+                    cap_instances: max_instances,
+                    frame_slots: frame_slots,
+                    cur_frame: 0usize,
+                    count: 0usize,
+                    valid: true
+                )
+            case Result::[BufferHandle, GfxError].Err(_e):
+                return InstanceRing4f.invalid()
+
+    pub fn begin_frame(inout self):
+        if(!self.valid):
+            return
+        self.cur_frame = (self.cur_frame + 1usize) % self.frame_slots
+        self.count = 0usize
+
+    pub fn push(inout self, f32 x, f32 y, f32 z, f32 w):
+        if(!self.valid or self.count >= self.cap_instances):
+            return
+        usize base = (self.cur_frame * self.cap_instances + self.count) * 4usize
+        unsafe:
+            *(self.mapped.add(base + 0usize)) = x
+            *(self.mapped.add(base + 1usize)) = y
+            *(self.mapped.add(base + 2usize)) = z
+            *(self.mapped.add(base + 3usize)) = w
+        self.count += 1usize
+
+    pub fn usize byte_offset(self):
+        return self.cur_frame * self.cap_instances * 16usize
+
+    pub fn close(inout self, inout GlDevice dev):
+        if(self.valid):
+            dev.destroy_buffer(self.buffer)
+            self.buffer = BufferHandle.invalid()
+            self.mapped = 0 as *mut f32
+            self.valid = false
